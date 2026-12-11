@@ -18,7 +18,7 @@ using Android.Content;
 namespace STFM
 {
 
-    public class AndroidAudioTrackPlayer : STFN.Core.Audio.SoundPlayers.iSoundPlayer
+    public class AndroidAudioTrackPlayer : STFN.Core.Audio.SoundPlayers.iSoundPlayer, IStreamingSoundPlayer
     {
 
         public static async Task<bool> InitializeAudioTrackBasedPlayer()
@@ -140,6 +140,190 @@ namespace STFM
             return Mixer;
         }
 
+
+        private IAudioSampleSource? streamingSource;
+        private float[] streamingBuffer = Array.Empty<float>();
+        private int streamingUnderrunCount;
+        private bool streamingBlockWritten;
+
+        public int StreamingSampleRate => SampleRate;
+        public int StreamingOutputChannels => Mixer.GetHighestOutputChannel();
+        public double StreamingBufferDurationSeconds => (double)AudioSettings.FramesPerBuffer / SampleRate;
+        public bool IsStreaming => Volatile.Read(ref streamingSource) is not null;
+
+        public void StartStreaming(IAudioSampleSource source)
+        {
+            ArgumentNullException.ThrowIfNull(source);
+            if (source.SampleRate != SampleRate || source.OutputChannels != StreamingOutputChannels ||
+                source.SampleRate <= 0 || source.OutputChannels <= 0 || AudioSettings.FramesPerBuffer <= 0)
+                throw new ArgumentException("The source format does not match the configured STF output stream.");
+            // AudioTrack's sparse channel mask packs channels, whereas STF buffers
+            // use hardware indices. Refuse this ambiguous configuration.
+            if (Mixer.OutputRouting.Count != StreamingOutputChannels ||
+                Enumerable.Range(1, StreamingOutputChannels).Any(channel => !Mixer.OutputRouting.ContainsKey(channel)))
+                throw new NotSupportedException("Adaptive AudioTrack playback requires contiguous hardware channels starting at channel 1.");
+            if (IsStreaming) throw new InvalidOperationException("A streaming source is already active.");
+            if (!IsPlaying)
+            {
+                if (audioTrack is AudioTrack previousTrack)
+                {
+                    StopWorkerThreads(previousTrack);
+                    previousTrack.Release();
+                    previousTrack.Dispose();
+                    audioTrack = null;
+                }
+                CurrentFormat = new WaveFormat(SampleRate, 32, source.OutputChannels, "",
+                    WaveFormat.WaveFormatEncodings.IeeeFloatingPoints);
+                StartPlayer();
+            }
+            var track = audioTrack as AudioTrack
+                ?? throw new InvalidOperationException("The configured AudioTrack could not be opened.");
+            // setPreferredDevice only accepts a routing request. Wait while
+            // sending silence until Android reports the selected hardware route.
+            var routeDeadline = System.Diagnostics.Stopwatch.StartNew();
+            while (!IsRequiredOutputRoute(track) && routeDeadline.ElapsedMilliseconds < 1500)
+                Thread.Sleep(10);
+            if (!IsRequiredOutputRoute(track) || !CheckAudioSettings())
+            {
+                CloseStream();
+                throw new InvalidOperationException("The configured audio device or calibrated volume could not be established.");
+            }
+            var preparedBuffer = new float[AudioSettings.FramesPerBuffer * source.OutputChannels];
+            bool taken = false;
+            try
+            {
+                callbackSpinLock.Enter(ref taken);
+                ResetLegacyOutput();
+                streamingBuffer = preparedBuffer;
+                streamingUnderrunCount = track.UnderrunCount;
+                streamingBlockWritten = false;
+                Volatile.Write(ref streamingSource, source);
+            }
+            finally { if (taken) callbackSpinLock.Exit(); }
+        }
+
+        public void StopStreaming()
+        {
+            if (Volatile.Read(ref streamingSource) is null) return;
+            bool taken = false;
+            try
+            {
+                callbackSpinLock.Enter(ref taken);
+                Volatile.Write(ref streamingSource, null);
+                ResetLegacyOutput();
+            }
+            finally { if (taken) callbackSpinLock.Exit(); }
+        }
+
+        // The caller holds callbackSpinLock. Never resume pre-streaming sounds.
+        private void ResetLegacyOutput()
+        {
+            NewSound = null;
+            OutputSoundA = SilentSound;
+            OutputSoundB = SilentSound;
+            PositionA = PositionB = CrossFadeProgress = 0;
+            CurrentOutputSound = OutputSounds.OutputSoundA;
+        }
+
+        private void FailStreamingLocked()
+        {
+            if (Interlocked.Exchange(ref streamingSource, null) is null) return;
+            ResetLegacyOutput();
+            // Handlers can dispose this player; do not call them under its lock.
+            var handlers = FatalPlayerError;
+            ThreadPool.QueueUserWorkItem(_ => handlers?.Invoke());
+        }
+
+        // Generation is performed under callbackSpinLock; platform writes are
+        // outside it so cancellation can detach even if the device stops draining.
+        private bool PrepareStreamingBufferLocked(AudioTrack track, IAudioSampleSource source)
+        {
+            try
+            {
+                if (streamingBlockWritten && track.UnderrunCount != streamingUnderrunCount)
+                    throw new InvalidOperationException("AudioTrack underrun during adaptive playback.");
+                Array.Clear(streamingBuffer);
+                source.Read(streamingBuffer, AudioSettings.FramesPerBuffer);
+                foreach (float sample in streamingBuffer)
+                    if (!float.IsFinite(sample) || Math.Abs(sample) > 1f)
+                        throw new InvalidOperationException("Invalid adaptive audio sample.");
+                return true;
+            }
+            catch
+            {
+                FailStreamingLocked();
+                runBufferLoop = false;
+                runAudioCheckLoop = false;
+                try { track.Pause(); track.Flush(); } catch { }
+                return false;
+            }
+        }
+
+        private void WriteStreamingBuffer(AudioTrack track, IAudioSampleSource source, float[] buffer)
+        {
+            try
+            {
+                if (!runBufferLoop || !ReferenceEquals(Volatile.Read(ref streamingSource), source)) return;
+                int offset = 0;
+                long writeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+                while (offset < buffer.Length)
+                {
+                    if (!runBufferLoop) return;
+                    int count = track.Write(buffer, offset, buffer.Length - offset, WriteMode.NonBlocking);
+                    if (count < 0) throw new InvalidOperationException("AudioTrack rejected an adaptive audio buffer.");
+                    if (count == 0)
+                    {
+                        if (System.Diagnostics.Stopwatch.GetElapsedTime(writeStarted).TotalSeconds > 1)
+                            throw new InvalidOperationException("AudioTrack stopped accepting adaptive audio.");
+                        Thread.Sleep(1);
+                    }
+                    offset += count;
+                }
+                buffersSent++;
+                if (!streamingBlockWritten) streamingUnderrunCount = track.UnderrunCount;
+                streamingBlockWritten = true;
+            }
+            catch
+            {
+                // Stop() deliberately interrupts the writer. This is cancellation,
+                // and must not raise a delayed failure in the next session.
+                if (!runBufferLoop) return;
+                bool taken = false;
+                try
+                {
+                    callbackSpinLock.Enter(ref taken);
+                    if (!ReferenceEquals(streamingSource, source)) return;
+                    FailStreamingLocked();
+                    runBufferLoop = false;
+                    runAudioCheckLoop = false;
+                    try { track.Pause(); track.Flush(); } catch { }
+                }
+                finally { if (taken) callbackSpinLock.Exit(); }
+            }
+        }
+
+        private bool IsRequiredOutputRoute(AudioTrack track)
+        {
+            var device = track.RoutedDevice;
+            return device is not null &&
+                AudioSettings.SelectedOutputDeviceName == device.ProductName + "+" + device.Type;
+        }
+
+        private Thread? bufferThread;
+        private Thread? audioCheckThread;
+
+        private void StopWorkerThreads(AudioTrack track)
+        {
+            runBufferLoop = false;
+            runAudioCheckLoop = false;
+            if (track.PlayState == PlayState.Playing) track.Stop();
+            // Stop unblocks a blocking Write. Join before releasing/reusing the
+            // track so an old writer cannot resume in a new test session.
+            if (bufferThread is not null && bufferThread != Thread.CurrentThread && !bufferThread.Join(2000))
+                throw new InvalidOperationException("The audio writer did not stop.");
+            if (audioCheckThread is not null && audioCheckThread != Thread.CurrentThread && !audioCheckThread.Join(2000))
+                throw new InvalidOperationException("The audio monitor did not stop.");
+        }
 
         //Se documentation for AudioTrack at: https://developer.android.com/reference/android/media/AudioTrack
 
@@ -302,7 +486,7 @@ namespace STFM
                     .SetChannelIndexMask(ChannelIndexMask)
                     .Build());
 
-                audioTrackBuilder.SetBufferSizeInBytes(NumberOfOutputChannels * AudioSettings.FramesPerBuffer);
+                audioTrackBuilder.SetBufferSizeInBytes(sizeof(float) * NumberOfOutputChannels * AudioSettings.FramesPerBuffer);
 
                 audioTrackBuilder.SetAudioAttributes(new Android.Media.AudioAttributes.Builder()
                     .SetUsage(AudioUsageKind.Media)
@@ -333,12 +517,14 @@ namespace STFM
                 CheckAndSetRequiredMainOutputDevice();
 
                 // Starting the loop that supplied samples tothe AudioTrack on a new thread
-                Thread newThread = new Thread(new ThreadStart(BufferLoop));
-                newThread.Start();
+                runBufferLoop = true;
+                bufferThread = new Thread(new ThreadStart(BufferLoop)) { IsBackground = true };
+                bufferThread.Start();
 
                 // Staring the loop that ensures correct player settings
-                Thread newThread2 = new Thread(new ThreadStart(AudioSettingsCheckLoop));
-                newThread2.Start();
+                runAudioCheckLoop = true;
+                audioCheckThread = new Thread(new ThreadStart(AudioSettingsCheckLoop)) { IsBackground = true };
+                audioCheckThread.Start();
 
             }
         }
@@ -374,21 +560,16 @@ namespace STFM
 
             bool WasPlaying = false;
 
-            if (audioTrack != null)
+            if (audioTrack is AudioTrack previousTrack)
             {
-                AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-                if (castAudioTrack.PlayState == PlayState.Playing)
-                {
-
-                    runBufferLoop = false;
-                    runAudioCheckLoop = false;
-                    Thread.Sleep(200);
-
-                    castAudioTrack.Stop();
-                    castAudioTrack.Release();
-                    WasPlaying = true;
-                }
+                WasPlaying = previousTrack.PlayState == PlayState.Playing;
+                StopWorkerThreads(previousTrack);
+                StopStreaming();
+                previousTrack.Release();
+                previousTrack.Dispose();
+                audioTrack = null;
             }
+            else StopStreaming();
 
             if (AudioApiSettings != null)
             {
@@ -432,7 +613,7 @@ namespace STFM
             // ClippingIsActivated is ignored for now (This player should clip all data at Int32.Max and Min values)
 
 
-            if (WasPlaying == true)
+            if (WasPlaying || (ReStartStream && CurrentFormat is not null))
             {
                 StartPlayer();
             }
@@ -443,38 +624,27 @@ namespace STFM
         {
             runBufferLoop = false;
             runAudioCheckLoop = false;
-
-            if (audioTrack != null)
-            {
-                AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-                if (castAudioTrack.PlayState == PlayState.Playing)
-                {
-                    castAudioTrack.Stop();
-                }
-            }
+            if (audioTrack is AudioTrack track) StopWorkerThreads(track);
+            StopStreaming();
         }
 
         public void Dispose()
         {
-
             runBufferLoop = false;
             runAudioCheckLoop = false;
-
-            if (audioTrack != null)
+            if (audioTrack is AudioTrack track)
             {
-                AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-                if (castAudioTrack.PlayState == PlayState.Playing)
-                {
-                    castAudioTrack.Stop();
-                }
-                castAudioTrack.Release();
-                castAudioTrack.Dispose();
+                StopWorkerThreads(track);
+                StopStreaming();
+                track.Release();
+                track.Dispose();
                 audioTrack = null;
             }
         }
 
         public void FadeOutPlayback()
         {
+            StopStreaming();
             //Doing fade out by swapping to SilentSound
             NewSound = SilentSound;
         }
@@ -487,6 +657,7 @@ namespace STFM
         [SupportedOSPlatform("Android31.0")]
         public bool SwapOutputSounds(ref Sound NewOutputSound, bool Record, bool AppendRecordedSound)
         {
+            StopStreaming();
 
             if (NewOutputSound == null)
             {
@@ -579,7 +750,6 @@ namespace STFM
             int localFramesPerBuffer = AudioSettings.FramesPerBuffer;
             double checkTimesPerBuffer = 5;
             int bufferNeedCheckInterval = (int)(((double)1000 * ((double)localFramesPerBuffer / (double)CurrentFormat.SampleRate)) / checkTimesPerBuffer);
-            runBufferLoop = true;
 
             do
             {
@@ -630,7 +800,6 @@ namespace STFM
 
             AudioTrack castAudioTrack = (AudioTrack)audioTrack;
             int checkInterval = 500;
-            runAudioCheckLoop = true;
 
             do
             {
@@ -638,7 +807,7 @@ namespace STFM
                 {
                     if (castAudioTrack.State == AudioTrackState.Initialized)
                     {
-                        if (CheckAudioSettings() == false)
+                        if (CheckAudioSettings() == false && runAudioCheckLoop)
                         {
                             // Playback should stop immediately and 
                             Dispose();
@@ -658,6 +827,7 @@ namespace STFM
         [SupportedOSPlatform("Android31.0")]
         public bool CheckAudioSettings()
         {
+            if (!runAudioCheckLoop) return false;
 
             // This method checks to ensure that the intended output device is selected, and that the intended android media volume is set as intended, and that all other volume types are set to zero volume.
             // If the current sound setting are not as intended, an attempt is made to to correct them. If not possible to correct the settings, false is returned, otherwise (if all is fine) true is returned.
@@ -690,13 +860,14 @@ namespace STFM
                     if (castAudioTrack == null)
                     {
                         // The player could not be started
-                        if (spinLockTaken) audioCheckSpinLock.Exit();
+
                         return false;
                     }
                 }
 
                 if (castAudioTrack.PlayState != PlayState.Playing)
                 {
+                    if (!runAudioCheckLoop || IsStreaming) return false;
                     // Attempting to start the device
                     StartPlayer();
 
@@ -707,7 +878,7 @@ namespace STFM
                     if (castAudioTrack == null)
                     {
                         // The player could not be started
-                        if (spinLockTaken) audioCheckSpinLock.Exit();
+
                         return false;
                     }
                 }
@@ -715,7 +886,7 @@ namespace STFM
                 if (castAudioTrack.PlayState != PlayState.Playing)
                 {
                     // The player still does not play
-                    if (spinLockTaken) audioCheckSpinLock.Exit();
+
                     return false;
                 }
 
@@ -747,6 +918,7 @@ namespace STFM
 
                 if (indendedVolume != currentVolume)
                 {
+                    if (IsStreaming) return false;
                     audioManager?.SetStreamVolume(Android.Media.Stream.Music, indendedVolume, VolumeNotificationFlags.RemoveSoundAndVibrate);
 
                     // Checking that the correct volume was also set
@@ -756,7 +928,7 @@ namespace STFM
                     if (indendedVolume != currentVolume)
                     {
                         // The volume is still incorrect
-                        if (spinLockTaken) audioCheckSpinLock.Exit();
+
                         return false;
                     }
                 }
@@ -788,23 +960,24 @@ namespace STFM
                         currentStreamVolume = audioManager?.GetStreamVolume(currentStreamToToSilence);
                         if (currentStreamVolume != TargetMinVol.Value)
                         {
-                            if (spinLockTaken) audioCheckSpinLock.Exit();
+
                             return false;
                         }
                     }
                 }
 
                 // Everything should be fine
-                if (spinLockTaken) audioCheckSpinLock.Exit();
+
                 return true;
 
             }
             catch (Exception ex)
             {
                 Messager.MsgBox("The following error has occured in the CheckAudioSettings method!\n\n" + ex.ToString());
-                if (spinLockTaken) audioCheckSpinLock.Exit();
+
                 return false;
             }
+            finally { if (spinLockTaken) audioCheckSpinLock.Exit(); }
 
         }
 
@@ -822,6 +995,19 @@ namespace STFM
 
             // Attempts to enter a spin lock to avoid multiple threads calling before complete
             callbackSpinLock.Enter(ref spinLockTaken);
+            try
+            {
+            var source = Volatile.Read(ref streamingSource);
+            if (source is not null)
+            {
+                var track = (AudioTrack)castAudioTrack_in;
+                if (!PrepareStreamingBufferLocked(track, source)) return;
+                var buffer = streamingBuffer;
+                callbackSpinLock.Exit();
+                spinLockTaken = false;
+                WriteStreamingBuffer(track, source, buffer);
+                return;
+            }
 
             // Checking if the current sound should be swapped (if there is a new sound in NewSound)
             if (NewSound != null)
@@ -1077,8 +1263,8 @@ namespace STFM
                 //throw;
             }
 
-            if (spinLockTaken) callbackSpinLock.Exit();
-
+            }
+            finally { if (spinLockTaken) callbackSpinLock.Exit(); }
         }
 
 
@@ -1287,6 +1473,8 @@ namespace STFM
                         return true;
                     }
                 }
+
+                if (IsStreaming) return false;
 
                 // Trying to set the intended output device.
                 foreach (var device in devices)

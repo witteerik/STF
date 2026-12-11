@@ -103,7 +103,23 @@ public static class ScreeningReportRenderer
             LeftJpeg = ReadImage(Otoscopy.LeftImagePath); RightJpeg = ReadImage(Otoscopy.RightImagePath);
             Ssq = source.Ssq12! with { Answers = source.Ssq12!.Answers.ToArray() };
             Quick = source.QuickSip!;
-            Audio = source.Audiometry! with { Points = source.Audiometry!.Points.ToArray() };
+            Audio = source.Audiometry! with
+            {
+                Points = source.Audiometry!.Points.ToArray(),
+                Bekesy = source.Audiometry.Bekesy is { } sweep ? sweep with
+                {
+                    Calibration = sweep.Calibration with
+                    {
+                        RetSplPoints = sweep.Calibration.RetSplPoints.ToArray(),
+                        PureToneGainPoints = sweep.Calibration.PureToneGainPoints.ToArray()
+                    },
+                    Ears = sweep.Ears.Select(ear => ear with
+                    {
+                        Trace = ear.Trace.ToArray(), Reversals = ear.Reversals.ToArray(),
+                        ThresholdEstimates = ear.ThresholdEstimates.ToArray()
+                    }).ToArray()
+                } : null
+            };
         }
         private static byte[]? ReadImage(string? path) => string.IsNullOrWhiteSpace(path) ? null : File.ReadAllBytes(path);
     }
@@ -217,7 +233,17 @@ public static class ScreeningReportRenderer
             TextFit(c, "Hörtelefon: " + data.Quick.Transducer, Margin + 14, 254, Width - 28, 9, muted);
 
             Section(c, "4", "Automatiserad audiometri", 296);
-            TextFit(c, $"{data.Audio.Protocol} · Luftledning · Screeningnivå {data.Audio.ScreeningLevelDbHl} dB HL", Margin, 317, Width, 9.5f, muted);
+            string protocol;
+            if (data.Audio.Bekesy is { } sweep)
+            {
+                var settings = sweep.Ears[0].Settings;
+                protocol = $"Békésy · {(settings.Pulsed ? "Pulserad" : "Kontinuerlig")} · Luftledning · " +
+                    $"{settings.StartFrequencyHz:0}–{settings.EndFrequencyHz:0} Hz · " +
+                    $"{settings.OctavesPerMinute.ToString("0.##", Swedish)} okt/min · " +
+                    $"{settings.LevelRateDbPerSecond.ToString("0.##", Swedish)} dB/s";
+            }
+            else protocol = $"{data.Audio.Protocol} · Luftledning · Screeningnivå {data.Audio.ScreeningLevelDbHl} dB HL";
+            TextFit(c, protocol, Margin, 317, Width, 9.5f, muted);
             TextFit(c, "Hörtelefon: " + data.Audio.Transducer, Margin, 332, Width, 9, muted);
             Text(c, "dB HL", Margin, 354, 9, muted);
             Text(c, "Frekvens (Hz)", A4Width - Margin, 354, 9, muted, right: true);
@@ -227,7 +253,8 @@ public static class ScreeningReportRenderer
             }
             Text(c, "O Höger", Margin + 24, 653, 10, SKColor.Parse("#B53838"), strong: true);
             Text(c, "X Vänster", Margin + 113, 653, 10, SKColor.Parse("#2466A5"), strong: true);
-            Text(c, "↓ Ingen respons   ≤ Hört vid screeningnivån", Margin + 214, 653, 9, muted);
+            Text(c, data.Audio.Bekesy is null ? "↓ Ingen respons   ≤ Hört vid screeningnivån"
+                : "Tunna kurvor: spårning   ↓ Ingen respons", Margin + 214, 653, 9, muted);
             DrawAudiometryTable(c, 671);
         }
 
@@ -277,14 +304,23 @@ public static class ScreeningReportRenderer
                     Text(c, PointText(point), x, y + offset, 8.5f, ink, centered: true);
                 }
             }
-            Text(c, "≤ = tröskeln är högst screeningnivån. > = ingen respons vid angiven nivå.", Margin, y + 61, 8.5f, muted);
-            Text(c, "? = osäkert värde. – = ej mätt. * = senaste kontrollmätningen används.", Margin, y + 75, 8.5f, muted);
+            if (data.Audio.Bekesy is null)
+            {
+                Text(c, "≤ = tröskeln är högst screeningnivån. > = ingen respons vid angiven nivå.", Margin, y + 61, 8.5f, muted);
+                Text(c, "? = osäkert värde. – = ej mätt. * = senaste kontrollmätningen används.", Margin, y + 75, 8.5f, muted);
+            }
+            else
+            {
+                Text(c, "O/X = skattad tröskel, avrundad till 1 dB. > = ingen respons vid angiven nivå.", Margin, y + 61, 8.5f, muted);
+                Text(c, "? = osäker spårning. – = otillräckligt underlag för tröskelskattning.", Margin, y + 75, 8.5f, muted);
+            }
             Text(c, "Screeningresultat. Klinisk bedömning görs av ansvarig vårdpersonal.", Margin, y + 95, 9, ink);
         }
 
         private static string PointText(AudiometryPoint? point)
         {
-            if (point is null || point.Status == AudiometryPointStatus.NotMeasured || point.LevelDbHl is null) return "–";
+            if (point is null || point.Status == AudiometryPointStatus.NotMeasured) return "–";
+            if (point.LevelDbHl is null) return point.Status == AudiometryPointStatus.Uncertain ? "?" : "–";
             string prefix = point.Status == AudiometryPointStatus.NoResponse ? ">" : point.Status == AudiometryPointStatus.Uncertain ? "?" : point.AtScreeningLevel ? "≤" : "";
             return prefix + point.LevelDbHl.Value.ToString(CultureInfo.InvariantCulture) + (point.IsReliabilityRetest ? "*" : "");
         }

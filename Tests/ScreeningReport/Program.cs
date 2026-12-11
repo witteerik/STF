@@ -89,5 +89,35 @@ using(var canvas=new SKCanvas(bitmap))
   throw new Exception("The audiogram bridge changed the report canvas transform, clip or save stack.");
  using var paint=new SKPaint {Color=SKColors.Black}; canvas.DrawRect(10,10,20,20,paint);
 }
+// A sweep is rendered with its actual tracing and mode/range, never with a SAME96 screening level.
+var sweepSettings = new BekesyRunSettings(250, 8000, 30, -10, 80, 1, 2.5, 25, true, 48000, .1);
+BekesyEarTrace SweepEar(string side, int channel) => new(side, sweepSettings,
+    Enumerable.Range(0, 3001).Select(i =>
+    {
+        double time = i * .1;
+        double level = 20 + time / 15 + (side == "Left" ? 5 : 0) + 5 * Math.Sin(time * Math.PI / 4);
+        return new BekesyTraceSample(time, 250 * Math.Pow(2, time / 60), level, 80,
+            Math.Cos(time * Math.PI / 4) < 0, false, false);
+    }).ToArray(), [], [], -3.25, channel);
+exam.Audiometry = new AudiometryResult(now, [
+    new("Right", 250, null, AudiometryPointStatus.Uncertain, false, false),
+    new("Right", 500, 24, AudiometryPointStatus.Reached, false, false),
+    new("Right", 1000, 28, AudiometryPointStatus.Reached, false, false),
+    new("Right", 2000, 32, AudiometryPointStatus.Reached, false, false),
+    new("Right", 4000, 36, AudiometryPointStatus.Reached, false, false),
+    new("Right", 8000, 80, AudiometryPointStatus.NoResponse, false, false),
+    new("Left", 500, 29, AudiometryPointStatus.Reached, false, false),
+    new("Left", 1000, 33, AudiometryPointStatus.Reached, false, false),
+    new("Left", 2000, 37, AudiometryPointStatus.Reached, false, false),
+    new("Left", 4000, 41, AudiometryPointStatus.Reached, false, false),
+    new("Left", 8000, null, AudiometryPointStatus.NotMeasured, false, false)
+], "DEMO transducer", "Bekesy_Sweep_Pulsed", 0, 80)
+{
+    Bekesy = new(new("DEMO calibration", [new(250, 17), new(8000, 21)], [new(250, 0), new(8000, 0)]),
+        [SweepEar("Right", 2), SweepEar("Left", 1)])
+};
+var sweepReport = await ScreeningReportRenderer.CreateAsync(exam, Path.Combine(output, "bekesy"));
+if (sweepReport.PageCount != 2) throw new Exception("A standard sweep report should fit two pages.");
+Console.WriteLine(sweepReport.PreviewImagePaths[1]);
 Console.WriteLine($"Report checks passed: normal {result.PageCount} pages, long notes {longReport.PageCount} pages.");
 public sealed class GraphicsView {public void Invalidate() {}}

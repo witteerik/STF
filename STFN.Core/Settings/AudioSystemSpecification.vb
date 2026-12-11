@@ -42,6 +42,14 @@ Public Class AudioSystemSpecification
 
     Public Property PtaCalibrationGainFrequencies As New List(Of Integer)
     Public Property PtaCalibrationGainValues As New List(Of Double)
+    ''' <summary>
+    ''' Explicit transducer/coupler-specific reference zero for sweep audiometry.
+    ''' No generic earphone RETSPL is assumed. The common range with PtaCalibrationGain
+    ''' defines the available sweep range; interpolation is in dB over log frequency.
+    ''' </summary>
+    Public Property PtaRetSplFrequencies As New List(Of Integer)
+    Public Property PtaRetSplValues As New List(Of Double)
+    Public Property PtaRetSplReference As String = ""
     Public Property RETSPL_Speech As Double = 0
 
 

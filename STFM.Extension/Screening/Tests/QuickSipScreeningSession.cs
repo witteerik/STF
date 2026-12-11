@@ -60,7 +60,7 @@ public sealed class QuickSipScreeningSession(AudioSystemSpecification transducer
             var media = test.MediaSet;
             Globals.StfBase.SoundPlayer.FatalPlayerError += FatalPlayerError;
             ScreeningAudioPreparation.ConfigurePlayer(transducer, media.WaveFileSampleRate, media.WaveFileBitDepth,
-                media.WaveFileEncoding, test.SoundOverlapDuration);
+                media.WaveFileEncoding, test.SoundOverlapDuration, requireDiscretePtaCalibration: false);
             response.ResponseGiven += ResponseGiven;
             response.IsEnabled = true;
             running = true;

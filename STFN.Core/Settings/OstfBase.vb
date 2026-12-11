@@ -465,6 +465,9 @@ Public Class StfBase
                     If Line.StartsWith("HostVolumeOutputLevel") Then CurrentTransducer.HostVolumeOutputLevel = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("PtaCalibrationGainFrequencies") Then CurrentTransducer.PtaCalibrationGainFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("PtaCalibrationGainValues") Then CurrentTransducer.PtaCalibrationGainValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaRetSplFrequencies") Then CurrentTransducer.PtaRetSplFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaRetSplValues") Then CurrentTransducer.PtaRetSplValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaRetSplReference") Then CurrentTransducer.PtaRetSplReference = InputFileSupport.GetInputFileValue(Line, True)
                     If Line.StartsWith("RETSPL_Speech") Then CurrentTransducer.RETSPL_Speech = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("LimiterThreshold") Then CurrentTransducer.LimiterThreshold = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
 
@@ -552,6 +555,8 @@ Public Class StfBase
         Output.Add("PtaCalibrationGainFrequencies, a comma delimited vector of frequencies (in Hz) for which calibration gain values are given by PtaCalibrationGainValues" + vbCrLf)
         Output.Add("PtaCalibrationGainValues, a comma delimited vector of pure tone calibration values for the specified transducer. These are the values to modify during calibration of pure tone audiometry stimuli. Please note that this calibration depends on the CalibrationGain values for each channel, so that if CalibrationGain is changed, PtaCalibrationGainValues also has to be changed (but not the other way round)" + vbCrLf)
         Output.Add("RETSPL_Speech, the RETSPL value assumed when displaying speech audiometry levels in dB HL." + vbCrLf)
+        Output.Add("PtaRetSplFrequencies and PtaRetSplValues, paired comma delimited frequencies (Hz) and transducer/coupler-specific RETSPLs (dB SPL). Required for Bekesy sweep audiometry; no reference table is assumed. Their common range with PtaCalibrationGain defines the available sweep range." + vbCrLf)
+        Output.Add("PtaRetSplReference, the reference/source and coupler used for the pure-tone RETSPL table." + vbCrLf)
         Output.Add("LimiterThreshold, a limiter threshold (in dB SPL) that can be set to limit the output level in each channel of the transducer." + vbCrLf + vbCrLf)
 
         Output.Add("Note that you can enter comments in the audio system specifications using double slashes //")

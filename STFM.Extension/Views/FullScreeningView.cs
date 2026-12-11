@@ -12,7 +12,7 @@ using STFN.Core;
 namespace STFM.Extension.Views;
 
 /// <summary>
-/// Staff otoscopy followed by the existing SSQ12, QuickSiP and SAME96 screening tests.
+/// Staff otoscopy followed by SSQ12, QuickSiP and the selected automated audiometry test.
 /// All completed results are journalled locally. Closing never resets the active patient.
 /// Host navigation should await CloseAsync and replace this view only after Closed.
 /// </summary>
@@ -284,7 +284,7 @@ public sealed partial class FullScreeningView : ContentView
                 break;
             case ScreeningStage.AudiometryInstructions:
                 await PrepareAudioAsync();
-                await StartPatientTestAsync(ScreeningStage.Audiometry, new AudiometryScreeningSession(transducer!));
+                await StartPatientTestAsync(ScreeningStage.Audiometry, ScreeningAudiometryOptions.CreateSession(transducer!));
                 break;
             case ScreeningStage.Report:
                 await EnsureReportAsync();
@@ -299,7 +299,8 @@ public sealed partial class FullScreeningView : ContentView
         SetStatus("Kontrollerar ljudenhet, kalibrering och testmaterial…");
         try
         {
-            transducer = await ScreeningAudioPreparation.PrepareAsync(testCancellation.Token, transducer);
+            transducer = await ScreeningAudioPreparation.PrepareAsync(testCancellation.Token, transducer,
+                requireDiscretePtaCalibration: !ScreeningAudiometryOptions.UseBekesy);
         }
         catch (ScreeningTransducerSelectionRequiredException selection)
         {
@@ -310,11 +311,13 @@ public sealed partial class FullScreeningView : ContentView
             int index = Array.IndexOf(choices, choice);
             if (index < 0)
                 throw new OperationCanceledException();
-            transducer = await ScreeningAudioPreparation.PrepareAsync(testCancellation.Token, selection.Choices[index]);
+            transducer = await ScreeningAudioPreparation.PrepareAsync(testCancellation.Token, selection.Choices[index],
+                requireDiscretePtaCalibration: !ScreeningAudiometryOptions.UseBekesy);
         }
         testCancellation.Token.ThrowIfCancellationRequested();
         if (!foreground || closeRequested)
             throw new OperationCanceledException();
+        ScreeningAudiometryOptions.ValidateSelectedTransducer(transducer);
         SetStatus($"Ljudenhet: {transducer.Name}");
     }
 

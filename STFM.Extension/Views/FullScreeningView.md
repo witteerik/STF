@@ -35,9 +35,14 @@ The steps are:
    response alternatives and the four-second response window. The module runs
    the existing `QuickSiP_StaticSpeechTest` with the Swedish QuickSiP material and
    a randomly selected start list.
-4. **Automated audiometry — patient.** The instructions explain pressing and
-   holding the response button while a tone is audible. The module runs the
-   existing `UoPta` **SAME96_Screening** protocol through `UoAudView`.
+4. **Automated audiometry — patient.** By default the module runs bilateral
+   Békésy sweep-frequency audiometry through `BekesyAudiometerView`. The patient
+   holds the response button while the tone is audible and releases it when it
+   is no longer audible. With the default pulsed tones, the patient keeps holding
+   through the short gaps between audible pulses. Each ear starts with a short
+   practice period and a check of understanding before its sweep. A complete
+   125–8000 Hz sweep takes six minutes per ear at 1 octave/min, plus practice and
+   transitions; narrower calibrated ranges take less time.
 
 Each patient-operated step starts only after its instruction button is pressed.
 A pause/help control stops the current test. Returning from the background or
@@ -45,30 +50,50 @@ resuming an interrupted examination restarts that unfinished step from its
 instructions; it does not resume midway through a tone or speech trial. Previously
 completed steps remain saved.
 
-## Existing test behavior
+## Test behavior and audiometry selection
 
-This module changes orchestration, persistence and presentation, not the clinical
-algorithms or interpretation cutoffs. It does not add pass/fail thresholds or a
-diagnostic classification.
+The module uses the existing SSQ12 and QuickSiP engines. The fourth step can use
+Békésy sweep-frequency audiometry or the existing SAME96 screening protocol. It
+does not add a diagnostic classification or apply SAME96 screening-level rules
+to the sweep estimates.
+
+The temporary compile-time choices are in
+`STFM.Extension/Screening/Tests/ScreeningAudiometryOptions.cs`:
+
+```csharp
+public const bool UseBekesy = true;       // false restores UoAudView / SAME96
+public const bool UsePulsedTones = true;  // false selects continuous Békésy tones
+```
+
+Békésy uses the selected transducer's `PtaRetSplFrequencies`, `PtaRetSplValues`
+and `PtaRetSplReference` configuration fields together with its existing
+`PtaCalibrationGain` table and hardware-channel calibration gains. Both curves
+are interpolated in dB over logarithmic frequency; the measured range is limited
+to their shared calibrated interval. Missing RETSPL data is reported at initial
+workflow preparation. No generic earphone curve is substituted. See
+[the Békésy implementation notes](../../docs/Bekesy-audiometry.md) for the
+configuration format, procedure, calibration and output verification details.
 
 QuickSiP's existing engine handles an unanswered/timed-out trial using its own
 random-guess scoring rule. The report retains that engine score and includes the
 number of timed-out responses; it must not be interpreted as a new scoring
 implementation that counts every timeout as incorrect.
 
-`UoAudView` retains the existing **DD65v2 RETSPL table**. The availability of a
-configured transducer and numeric calibration entries does not establish that a
-different headphone model is appropriate for that table. Staff must use equipment
-and calibration suitable for the existing audiometry implementation; this patch
-does not introduce transducer-specific RETSPL management.
+When `UseBekesy` is false, `UoAudView` retains its existing **DD65v2 RETSPL
+table**. Configuring another headphone does not make it compatible with that
+legacy table. The legacy report distinguishes screening-level bounds from exact
+thresholds and retains no-response, uncertain/unmeasured and reliability-retest
+information.
 
-The audiogram distinguishes a response at the screening level from an exact
-threshold, and retains no-response, uncertain/unmeasured and reliability-retest
-information. It uses the repository's `PlotBase` logarithmic frequency drawing
-and coordinate functions. It does not use the placeholder diagonal in the old
-`AudiogramView`. The report's threshold table preserves the available detail,
-including reliability retests, rather than silently treating every value as an
-ordinary threshold.
+For Békésy, the report displays the measured tracing and estimated thresholds,
+labels tone mode, frequency range and sweep/level rates, and preserves uncertain
+or missing estimates and no-response bounds. It uses the repository's `PlotBase`
+logarithmic frequency drawing and coordinate functions. The journal additionally
+retains raw samples and reversals, quality counts/spans, full per-ear settings,
+RETSPL and pure-tone calibration snapshots, physical output channels and mixer
+gains, the configured acoustic ceiling, and the player's software buffer estimate.
+Trace times refer to generated samples, not measured DAC playback time. A partial
+single-ear run is not saved as completed bilateral audiometry.
 
 ## Local results and recovery
 
@@ -239,13 +264,16 @@ The following checks run without a physical camera, headphones or printer:
 dotnet run --project Tests/OtoscopyExport/OtoscopyExport.Tests.csproj --configuration Release
 dotnet run --project Tests/ScreeningWorkflow/ScreeningWorkflow.Tests.csproj --configuration Release
 dotnet run --project Tests/ScreeningReport/ScreeningReport.Tests.csproj --configuration Release
+dotnet run --project Tests/Bekesy/Bekesy.Tests.csproj --configuration Release
+dotnet run --project Tests/StreamingPlayback/StreamingPlayback.Tests.csproj --configuration Release
 ```
 
 The workflow checks exercise durable recovery, original-image preservation,
-corrupt-state handling, patient isolation and the print/reset gate. The report
-checks render sample PDFs/previews, exercise missing results, long-note pages,
-page selection and cancellation, and verify that print snapshots retain their
-own data. The report test project includes a Linux Skia native asset only when
+corrupt-state handling, patient isolation and the print/reset gate, together with
+Békésy trace/calibration persistence and rejection of incomplete bilateral data.
+The report checks render both legacy and Békésy PDFs/previews, exercise missing
+results, long-note pages, page selection and cancellation, and verify that print
+snapshots retain their own data. The report test project includes a Linux Skia native asset only when
 running its headless checks on Linux; that asset is not an application dependency.
 
 Build the Android application normally in Visual Studio. Windows compilation

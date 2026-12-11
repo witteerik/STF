@@ -9,6 +9,7 @@ try
     await RecoveryAndCorruption();
     await RetakeAndFailureSafety();
     await ConcurrentHosts();
+    await BekesyPersistence();
     Console.WriteLine("Screening workflow checks passed.");
 }
 finally { Directory.Delete(root, recursive: true); }
@@ -122,6 +123,42 @@ async Task ConcurrentHosts()
         "Two hosts cannot simultaneously create different active patients");
     var winner = attempt1.IsCompletedSuccessfully ? attempt1.Result : attempt2.Result;
     Equal(winner.Id, (await first.LoadActiveAsync())!.Id, "Concurrent hosts retain the one successful patient");
+}
+
+async Task BekesyPersistence()
+{
+    var store = new ScreeningSessionStore(Path.Combine(root, "bekesy"));
+    var exam = await store.CreateAsync("Sweep test");
+    MakeComplete(exam);
+    var settings = new BekesyRunSettings(250, 6000, 30, -10, 80, 1, 2.5, 25, true, 48000, .02);
+    var calibration = new BekesyCalibrationSnapshot("Test transducer calibration",
+        [new(250, 17), new(6000, 21)], [new(250, 1.25), new(6000, -2.5)]);
+    BekesyEarTrace Ear(string side, int channel) => new(side, settings,
+        [new(0, 250, 30, 80, false, false, false), new(.02, 250.05777, 30.05, 80, true, false, false)],
+        [new(.02, 250.05777, 30.05, true, false)],
+        [new(250, 30, AudiometryPointStatus.Uncertain, 1, 0, null, null)], -3.25, channel);
+    exam.Audiometry = new AudiometryResult(DateTimeOffset.Now,
+        [new("Right", 250, 30, AudiometryPointStatus.Uncertain, false, false),
+         new("Left", 250, 30, AudiometryPointStatus.Uncertain, false, false)],
+        "Test transducer", "Bekesy_Sweep_Pulsed", 0, 80)
+    { Bekesy = new(calibration, [Ear("Right", 2), Ear("Left", 1)])
+        { MaximumLevelDbSpl = 100, SoftwareBufferDurationSeconds = .02 } };
+    await store.SaveAsync(exam);
+    var restored = (await store.LoadActiveAsync())!.Audiometry!;
+    Equal("Bekesy_Sweep_Pulsed", restored.Protocol, "Sweep protocol is not saved as SAME96 screening");
+    Equal(250.05777, restored.Bekesy!.Ears[0].Trace[1].FrequencyHz, "Fractional sweep frequencies survive serialization");
+    Equal(30.05, restored.Bekesy.Ears[0].Reversals[0].LevelDbHl, "Raw reversal levels are not rounded");
+    Equal(1.25, restored.Bekesy.Calibration.PureToneGainPoints[0].ValueDb, "Calibration used for the sweep is preserved");
+    Equal(true, restored.Bekesy.Ears[0].Settings.Pulsed, "Tone mode survives persistence");
+    Equal(100d, restored.Bekesy.MaximumLevelDbSpl, "The configured acoustic ceiling survives persistence");
+    Equal(.02, restored.Bekesy.SoftwareBufferDurationSeconds, "Software queue estimate survives persistence");
+    Check(restored.Bekesy.TraceTimeReference.Contains("not measured DAC"), "Trace timing is explicitly identified as the source clock");
+    Equal(AudiometryPointStatus.Uncertain, restored.Bekesy.Ears[0].ThresholdEstimates[0].Status,
+        "Threshold quality survives persistence");
+    Check(restored.Points.All(point => !point.AtScreeningLevel), "Sweep summaries are not screening-level bounds");
+    exam.Audiometry = exam.Audiometry with { Bekesy = exam.Audiometry.Bekesy! with { Ears = [Ear("Right", 2)] } };
+    await Throws<InvalidDataException>(() => store.SaveAsync(exam), "A single ear cannot be journalled as a completed bilateral sweep");
+    Equal(2, (await store.LoadActiveAsync())!.Audiometry!.Bekesy!.Ears.Length, "Rejected partial sweep preserves previous complete trace");
 }
 
 static Ssq12Result Ssq() => new(DateTimeOffset.Now,

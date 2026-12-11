@@ -11,7 +11,7 @@ public static class ScreeningAudioPreparation
     public const string QuickSipMaterialName = "The Swedish SiP-test (Quick-SiP)";
 
     public static async Task<AudioSystemSpecification> PrepareAsync(CancellationToken cancellationToken = default,
-        AudioSystemSpecification? requestedTransducer = null)
+        AudioSystemSpecification? requestedTransducer = null, bool requireDiscretePtaCalibration = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!STFM.StfmBase.IsInitialized)
@@ -27,7 +27,7 @@ public static class ScreeningAudioPreparation
             transducer = candidates.SingleOrDefault()
                 ?? throw new InvalidOperationException("Ingen hörlursutgång är konfigurerad. Kontrollera appens ljudinställningar och anslut den kalibrerade utrustningen.");
         }
-        ValidateTransducer(transducer);
+        ValidateTransducer(transducer, requireDiscretePtaCalibration);
         Globals.StfBase.LoadAvailableSpeechMaterialSpecifications();
         if (!Globals.StfBase.AvailableSpeechMaterials.Any(material => material.Name == QuickSipMaterialName))
             throw new InvalidOperationException($"QuickSiP-materialet saknas: {QuickSipMaterialName}. Installera materialet via appens ordinarie inställningar.");
@@ -36,7 +36,7 @@ public static class ScreeningAudioPreparation
         return transducer;
     }
 
-    public static void ValidateTransducer(AudioSystemSpecification transducer)
+    public static void ValidateTransducer(AudioSystemSpecification transducer, bool requireDiscretePtaCalibration = true)
     {
         ArgumentNullException.ThrowIfNull(transducer);
         if (!transducer.CanPlay || transducer.Mixer is null || !transducer.IsHeadphones())
@@ -44,10 +44,15 @@ public static class ScreeningAudioPreparation
         if (transducer.HardwareOutputChannels.Count < 2 || transducer.HardwareOutputChannels.Distinct().Count() < 2 ||
             transducer.CalibrationGain.Count < 2 || transducer.CalibrationGain.Any(value => !double.IsFinite(value)))
             throw new InvalidOperationException("Ljudgivaren saknar giltig stereoroutning eller kalibreringsdata.");
-        foreach (int frequency in new UoPta(PtaTestProtocol: UoPta.PtaTestProtocols.SAME96_Screening).GetTestFrequencies())
+        // Sweep tests validate the selected range and interpolation tables themselves.
+        // QuickSiP does not use the discrete pure-tone calibration table.
+        if (requireDiscretePtaCalibration)
         {
-            if (!transducer.PtaCalibrationGain.TryGetValue(frequency, out var gain) || !double.IsFinite(gain))
-                throw new InvalidOperationException($"Tonaudiometrins kalibrering saknas eller är ogiltig vid {frequency} Hz.");
+            foreach (int frequency in new UoPta(PtaTestProtocol: UoPta.PtaTestProtocols.SAME96_Screening).GetTestFrequencies())
+            {
+                if (!transducer.PtaCalibrationGain.TryGetValue(frequency, out var gain) || !double.IsFinite(gain))
+                    throw new InvalidOperationException($"Tonaudiometrins kalibrering saknas eller är ogiltig vid {frequency} Hz.");
+            }
         }
 #if ANDROID
         string outputDevice = transducer.ParentAudioApiSettings.GetSelectedOutputDeviceName();
@@ -87,9 +92,9 @@ public static class ScreeningAudioPreparation
     }
 
     internal static void ConfigurePlayer(AudioSystemSpecification transducer, int sampleRate, int bitDepth,
-        WaveFormat.WaveFormatEncodings encoding, double overlapDuration)
+        WaveFormat.WaveFormatEncodings encoding, double overlapDuration, bool requireDiscretePtaCalibration = true)
     {
-        ValidateTransducer(transducer);
+        ValidateTransducer(transducer, requireDiscretePtaCalibration);
         Globals.StfBase.SoundPlayer.ChangePlayerSettings(transducer.ParentAudioApiSettings, sampleRate, bitDepth,
             encoding, overlapDuration, transducer.Mixer,
             STFN.Core.Audio.SoundPlayers.iSoundPlayer.SoundDirections.PlaybackOnly,

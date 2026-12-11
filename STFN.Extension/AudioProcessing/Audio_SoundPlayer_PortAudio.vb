@@ -18,7 +18,7 @@ Namespace Audio
     Namespace PortAudioVB
 
         Public Class PortAudioBasedSoundPlayer
-            Implements IDisposable, iSoundPlayer
+            Implements IDisposable, iSoundPlayer, IStreamingSoundPlayer
 
             Private ApproachingEndOfBufferAlert_BufferCount As Integer
             Public Property RaisePlaybackBufferTickEvents As Boolean Implements iSoundPlayer.RaisePlaybackBufferTickEvents
@@ -37,6 +37,91 @@ Namespace Audio
             Public Function GetMixer() As DuplexMixer Implements iSoundPlayer.GetMixer
                 Return Mixer
             End Function
+
+            Private StreamingSource As IAudioSampleSource
+            Private StreamingBuffer As Single()
+            Private StreamingBlocksWritten As Long
+
+            Public ReadOnly Property StreamingSampleRate As Integer Implements IStreamingSoundPlayer.StreamingSampleRate
+                Get
+                    Return CInt(SampleRate)
+                End Get
+            End Property
+
+            Public ReadOnly Property StreamingOutputChannels As Integer Implements IStreamingSoundPlayer.StreamingOutputChannels
+                Get
+                    Return NumberOfOutputChannels
+                End Get
+            End Property
+
+            Public ReadOnly Property StreamingBufferDurationSeconds As Double Implements IStreamingSoundPlayer.StreamingBufferDurationSeconds
+                Get
+                    Return FramesPerBuffer / SampleRate
+                End Get
+            End Property
+
+            Public ReadOnly Property IsStreaming As Boolean Implements IStreamingSoundPlayer.IsStreaming
+                Get
+                    Return Volatile.Read(StreamingSource) IsNot Nothing
+                End Get
+            End Property
+
+            Public Sub StartStreaming(source As IAudioSampleSource) Implements IStreamingSoundPlayer.StartStreaming
+                If source Is Nothing Then Throw New ArgumentNullException(NameOf(source))
+                If Not IsPlaying OrElse Not PlaybackIsActive Then Throw New InvalidOperationException("Configure and start the STF playback stream first.")
+                If source.SampleRate <> CInt(SampleRate) OrElse source.OutputChannels <> NumberOfOutputChannels Then
+                    Throw New ArgumentException("The source format does not match the configured STF output stream.")
+                End If
+                If FramesPerBuffer <= 0 OrElse NumberOfOutputChannels <= 0 Then Throw New InvalidOperationException("Invalid output buffer configuration.")
+                Dim preparedBuffer(FramesPerBuffer * NumberOfOutputChannels - 1) As Single
+                Dim taken As Boolean = False
+                Try
+                    CallbackSpinLock.Enter(taken)
+                    If StreamingSource IsNot Nothing Then Throw New InvalidOperationException("A streaming source is already active.")
+                    ResetLegacyOutput()
+                    StreamingBuffer = preparedBuffer
+                    StreamingBlocksWritten = 0
+                    Volatile.Write(StreamingSource, source)
+                Finally
+                    If taken Then CallbackSpinLock.Exit()
+                End Try
+            End Sub
+
+            Public Sub StopStreaming() Implements IStreamingSoundPlayer.StopStreaming
+                If Volatile.Read(StreamingSource) Is Nothing Then Return
+                Dim taken As Boolean = False
+                Try
+                    CallbackSpinLock.Enter(taken)
+                    If StreamingSource Is Nothing Then Return
+                    Volatile.Write(StreamingSource, CType(Nothing, IAudioSampleSource))
+                    ResetLegacyOutput()
+                Finally
+                    If taken Then CallbackSpinLock.Exit()
+                End Try
+            End Sub
+
+            'Called only while holding CallbackSpinLock. Never resume an old sound
+            'after detaching a streaming source.
+            Private Sub ResetLegacyOutput()
+                NewSound = Nothing
+                OutputSoundA = SilentSound
+                OutputSoundB = SilentSound
+                PositionA = 0
+                PositionB = 0
+                CrossFadeProgress = 0
+                CurrentOutputSound = OutputSounds.OutputSoundA
+            End Sub
+
+            Private Sub FailStreaming()
+                Volatile.Write(StreamingSource, CType(Nothing, IAudioSampleSource))
+                ResetLegacyOutput()
+                'Error handlers may close the device, so never invoke them inside
+                'the PortAudio callback or while its spin lock is held.
+                Dim handlers = FatalPlayerErrorEvent
+                ThreadPool.QueueUserWorkItem(Sub(state)
+                                                If handlers IsNot Nothing Then handlers.Invoke()
+                                            End Sub)
+            End Sub
 
             Private SelectedApiInfo As PortAudio.PaHostApiInfo
             Private SelectedInputDeviceInfo As PortAudio.PaDeviceInfo?
@@ -85,6 +170,33 @@ Namespace Audio
                                                                                          If RaiseRecordingBufferTickEvents = True Then RaiseEvent NewRecordingBuffer(InputBuffer)
                                                                                      End If
 
+
+                                                                                     'The pull source runs on the same native callback and device as
+                                                                                     'ordinary STF sounds; no UI timer or asynchronous crossfade.
+                                                                                     Dim source = Volatile.Read(StreamingSource)
+                                                                                     If source IsNot Nothing Then
+                                                                                         Try
+                                                                                             If frameCount <> CUInt(FramesPerBuffer) Then Throw New InvalidOperationException("Unexpected PortAudio frame count.")
+                                                                                             If StreamingBlocksWritten > 0 AndAlso (statusFlags And PortAudio.PaStreamCallbackFlags.paOutputUnderflow) <> 0 Then
+                                                                                                 Throw New InvalidOperationException("PortAudio output underrun during adaptive playback.")
+                                                                                             End If
+                                                                                             Array.Clear(StreamingBuffer, 0, StreamingBuffer.Length)
+                                                                                             source.Read(StreamingBuffer, FramesPerBuffer)
+                                                                                             For Each sample In StreamingBuffer
+                                                                                                 If Not Single.IsFinite(sample) OrElse Math.Abs(sample) > 1.0F Then Throw New InvalidOperationException("Invalid adaptive audio sample.")
+                                                                                             Next
+                                                                                             Marshal.Copy(StreamingBuffer, 0, output, StreamingBuffer.Length)
+                                                                                             StreamingBlocksWritten += 1
+                                                                                         Catch
+                                                                                             FailStreaming()
+                                                                                             'Also cover an unexpected callback length without
+                                                                                             'reading beyond a managed silence array.
+                                                                                             For index As Integer = 0 To CInt(frameCount) * NumberOfOutputChannels - 1
+                                                                                                 Marshal.WriteInt32(output, index * 4, 0)
+                                                                                             Next
+                                                                                         End Try
+                                                                                         Return PortAudio.PaStreamCallbackResult.paContinue
+                                                                                     End If
 
                                                                                      'OUTPUT SOUND
                                                                                      If PlaybackIsActive = True Then
@@ -776,6 +888,8 @@ Namespace Audio
             ''' <returns>Returns True if successful, or False if unsuccessful.</returns>
             Public Function SwapOutputSounds(ByRef NewOutputSound As Sound, Optional ByVal Record As Boolean = False, Optional ByVal AppendRecordedSound As Boolean = False) As Boolean Implements iSoundPlayer.SwapOutputSounds
 
+                StopStreaming()
+
                 'Fading out playback if the new output sound is Nothing (but continues to record sound if recording is active)
                 If NewOutputSound Is Nothing Then
                     FadeOutPlayback()
@@ -991,6 +1105,8 @@ Namespace Audio
             ''' </summary>
             Public Sub FadeOutPlayback() Implements iSoundPlayer.FadeOutPlayback
 
+                StopStreaming()
+
                 'Doing fade out by swapping to SilentSound
                 NewSound = SilentSound
 
@@ -1024,6 +1140,8 @@ Namespace Audio
             ''' Stops the playback and/or recording stream
             ''' </summary>
             Public Sub StopStream()
+
+                StopStreaming()
 
                 'Stops recording
                 RecordingIsActive = False
@@ -1062,6 +1180,8 @@ Namespace Audio
 
             Public Sub AbortStream() 'Optional ByVal StoreInputSound As Boolean = True)
 
+                StopStreaming()
+
                 _IsPlaying = Not HasPaError("AbortStream", PortAudio.Pa_AbortStream(Stream), True)
 
                 'Stops recording directly
@@ -1079,6 +1199,12 @@ Namespace Audio
 
 
             Public Sub CloseStream() Implements iSoundPlayer.CloseStream
+
+                If Not IsStreamOpen OrElse Stream = IntPtr.Zero Then
+                    StopStreaming()
+                    _IsPlaying = False
+                    Return
+                End If
 
                 'Colsing the stream if not stopped
                 StopStream()

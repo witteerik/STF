@@ -186,6 +186,16 @@ public sealed class ScreeningSessionStore
             (examination.Ssq12 is not null && examination.Ssq12.Answers is null) ||
             (examination.Audiometry is not null && examination.Audiometry.Points is null))
             throw new InvalidDataException("The examination journal has an unsupported or invalid format.");
+        if (examination.Audiometry?.Bekesy is { } sweep)
+        {
+            if (sweep.Calibration is null || sweep.Calibration.RetSplPoints is null ||
+                sweep.Calibration.PureToneGainPoints is null || sweep.Ears is null ||
+                sweep.Ears.Length != 2 || sweep.Ears.Any(ear => ear is null) ||
+                sweep.Ears.Count(ear => ear.Ear == "Left") != 1 || sweep.Ears.Count(ear => ear.Ear == "Right") != 1 ||
+                sweep.Ears.Any(ear => ear.Settings is null || ear.Trace is null || ear.Trace.Length == 0 ||
+                    ear.Reversals is null || ear.ThresholdEstimates is null))
+                throw new InvalidDataException("The Békésy result is incomplete or invalid; both completed ear traces are required.");
+        }
         var directory = GetExaminationDirectory(examination.Id) + Path.DirectorySeparatorChar;
         foreach (var path in new[] { examination.ReportPdfPath, examination.Otoscopy?.LeftImagePath,
                      examination.Otoscopy?.RightImagePath }.Concat(examination.ReportPreviewPaths))

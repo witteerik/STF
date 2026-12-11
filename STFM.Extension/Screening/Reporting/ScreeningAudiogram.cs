@@ -9,12 +9,20 @@ namespace STFM.Extension.Screening.Reporting;
 public sealed class ScreeningAudiogram : PlotBase, IDrawable
 {
     private readonly AudiometryPoint[] points;
+    private readonly BekesyScreeningDetails? bekesy;
 
     public ScreeningAudiogram(AudiometryResult result)
     {
+        bekesy = result.Bekesy;
         points = result.Points.GroupBy(p => (p.Ear, p.FrequencyHz)).Select(group => group.Last()).ToArray();
         XlimMin = 125; XlimMax = 8000; Xlog = true; XlogBase = 2;
-        YlimMin = -10; YlimMax = Math.Max(110, result.MaximumLevelDbHl + 10); Yreversed = true;
+        if (bekesy is not null)
+        {
+            XlimMin = Math.Min(XlimMin, (float)bekesy.Ears.Min(ear => ear.Settings.StartFrequencyHz));
+            XlimMax = Math.Max(XlimMax, (float)bekesy.Ears.Max(ear => ear.Settings.EndFrequencyHz));
+        }
+        YlimMin = Math.Min(-10, (float)(bekesy?.Ears.Min(ear => ear.Settings.MinimumLevelDbHl) ?? -10));
+        YlimMax = Math.Max(110, result.MaximumLevelDbHl + 10); Yreversed = true;
         PlotAreaRelativeMarginLeft = .10f; PlotAreaRelativeMarginRight = .06f;
         PlotAreaRelativeMarginTop = .09f; PlotAreaRelativeMarginBottom = .05f;
         PlotAreaBorderColor = Color.FromArgb("#78868F");
@@ -23,6 +31,15 @@ public sealed class ScreeningAudiogram : PlotBase, IDrawable
         XaxisDashedGridLinePositions = [750, 1500, 3000, 6000];
         XaxisTextPositions = XaxisGridLinePositions;
         XaxisTextValues = ["125", "250", "500", "1k", "2k", "4k", "8k"];
+        if (XlimMin < 125 || XlimMax > 8000)
+        {
+            XaxisGridLinePositions = Enumerable.Range(-8, 17).Select(octave => (float)(125 * Math.Pow(2, octave)))
+                .Where(frequency => frequency >= XlimMin && frequency <= XlimMax).ToList();
+            XaxisTextPositions = XaxisGridLinePositions;
+            XaxisTextValues = XaxisTextPositions.Select(frequency => frequency >= 1000
+                ? (frequency / 1000).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "k"
+                : frequency.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        }
         XaxisDrawTop = true; XaxisDrawBottom = false; XaxisTextSize = .65f;
         YaxisGridLinePositions = Enumerable.Range(0, (int)YlimMax / 10 + 1).Select(v => (float)(v * 10)).ToList();
         YaxisTextPositions = Enumerable.Range(0, (int)YlimMax / 20 + 1).Select(v => (float)(v * 20)).ToList();
@@ -44,6 +61,33 @@ public sealed class ScreeningAudiogram : PlotBase, IDrawable
         float height = bounds.Height * (1 - PlotAreaRelativeMarginTop - PlotAreaRelativeMarginBottom);
         float bottom = top + height;
         canvas.StrokeDashPattern = null;
+        if (bekesy is not null)
+        {
+            // Preserve the actual tracking excursion instead of connecting only
+            // summary thresholds and hiding limited/irregular parts of the trace.
+            canvas.SaveState();
+            canvas.ClipRectangle(left, top, width, height);
+            canvas.StrokeSize = .6f;
+            foreach (var ear in bekesy.Ears)
+            {
+                canvas.StrokeColor = Color.FromArgb(ear.Ear == "Right" ? "#D18B8B" : "#8DAED0");
+                for (int i = 1; i < ear.Trace.Length; i++)
+                {
+                    var a = ear.Trace[i - 1];
+                    var b = ear.Trace[i];
+                    if (a.FrequencyHz <= 0 || b.FrequencyHz <= 0 ||
+                        b.TimeSeconds <= a.TimeSeconds ||
+                        b.TimeSeconds - a.TimeSeconds > ear.Settings.TraceIntervalSeconds * 5)
+                        continue;
+                    canvas.DrawLine(
+                        XValueToCoordinate((float)a.FrequencyHz, left, width, XlimMax - XlimMin),
+                        YValueToCoordinate((float)a.LevelDbHl, top, bottom, height, YlimMax - YlimMin),
+                        XValueToCoordinate((float)b.FrequencyHz, left, width, XlimMax - XlimMin),
+                        YValueToCoordinate((float)b.LevelDbHl, top, bottom, height, YlimMax - YlimMin));
+                }
+            }
+            canvas.RestoreState();
+        }
         canvas.StrokeSize = 1.5f;
         // Do not connect across missing, uncertain or no-response points. Screening
         // bounds are marked explicitly instead of implying exact threshold curves.

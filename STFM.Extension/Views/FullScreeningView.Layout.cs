@@ -2,6 +2,7 @@
 
 using STFM.Extension.Otoscopy;
 using STFM.Extension.Screening;
+using STFM.Extension.Screening.Tests;
 
 namespace STFM.Extension.Views;
 
@@ -166,7 +167,9 @@ public sealed partial class FullScreeningView
                 ShowInstructions("Till patienten", "Tryck så länge tonen hörs",
                     "Behåll hörlurarna på. Nu kommer toner med olika tonhöjd och styrka i ett öra i taget.",
                     "Tryck på svarsknappen så snart du hör en ton och håll knappen intryckt så länge tonen hörs.",
-                    "Släpp knappen när tonen tystnar. Tryck även när tonen är mycket svag, och vänta när du inte hör någon ton.",
+                    ScreeningAudiometryOptions.UseBekesy && ScreeningAudiometryOptions.UsePulsedTones
+                        ? "Tonen pulserar. Håll knappen intryckt även under de korta pauserna mellan pulserna. Släpp när du inte längre kan höra pulserna och tryck igen så snart de hörs."
+                        : "Släpp knappen när tonen tystnar. Tryck även när tonen är mycket svag, och vänta när du inte hör någon ton.",
                     "Sitt stilla och var tyst under testet. Du kan pausa och be personalen om hjälp vid behov.");
                 continueButton.Text = "Jag förstår – börja tontestet";
                 break;
