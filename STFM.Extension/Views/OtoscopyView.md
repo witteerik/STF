@@ -33,28 +33,63 @@ The view selects the first USB camera automatically. If several are attached, a
 camera selector appears. It never switches to the tablet's built-in camera.
 Plugging a camera in while the view is active also starts connection automatically.
 
-Resolution switching has been removed. The source requests **1280 × 720 at
-30 fps** with `AndroidUVCFrameFormat.Unknown`, leaving the SDK to select a
-supported mode. This is a preference, not a promise of that output size or rate.
-The app does not call the native `GetModes` probe or cycle through alternative
-modes. This avoids the extra native camera opens and closes used by the previous
-mode picker. On Windows, a supported format closest to the same size/rate
+Resolution switching remains disabled. On Android, the app reads standard USB
+descriptors after permission is granted, then requests one advertised resolution,
+pixel format and frame interval before starting the stream. It prefers a size
+closest to **1280 × 720**, MJPEG at that size, and a rate closest to 30 fps.
+Square formats are preserved without cropping or resizing.
+
+For **YUY2 on a USB isochronous endpoint**, the selection also checks estimated
+payload capacity from the largest alternate setting of that same endpoint,
+reserving 10% for overhead. It keeps resolution by reducing the rate first, but
+only to a rate the camera and pinned SDK actually expose. If needed, it selects
+a smaller advertised mode. For example, 720 × 720 YUY2 at 24 fps requires about
+24.88 MB/s, above the USB 2.0 high-speed isochronous ceiling of 24.576 MB/s before
+headers. A declared 720 × 720 at 20 fps can fit; if the camera only declares 24 fps,
+a declared 650 × 650 mode can fit instead. These examples are not assumed camera
+capabilities: the connected device's descriptors determine the available choices.
+
+The bandwidth check is an estimate, not a measurement of link speed, shared-bus
+capacity or power. Bulk transfers and endpoints with SuperSpeed companion
+descriptors do not use this high-speed isochronous budget. The pinned VisioForge
+bridge supports MJPEG and YUY2 on the first video streaming interface. For a
+continuous frame-interval range it exposes only its fastest whole-fps candidate
+when that candidate fits the advertised grid; the app does not request a slower
+continuous rate that the SDK would silently replace. Unsupported formats and
+other interfaces are still included in the diagnostic text.
+
+The descriptor handle is closed before capture starts. It does not claim an
+interface, change alternate settings, reset USB or send UVC PROBE/COMMIT commands.
+The app does not call the native `GetModes` probe or cycle through modes. If
+descriptor reading fails or no video modes can be parsed, it retains the previous
+automatic **1280 × 720 at
+30 fps / Unknown format** preference and reports the read error in diagnostics.
+If descriptors list modes but none meet the SDK/transport constraints, it reports
+that before starting a stream rather than inventing an unsupported rate.
+
+Windows capture is unchanged: a supported format closest to the size/rate
 preference is selected once before streaming starts. Its preview is limited to
 10 frames/second to reduce encoding and UI overhead; snapshots retain the full
 selected camera resolution.
 
 If a camera connects but delivers no frames, unplug/reconnect it and tap
 **Reconnect**. **Copy camera details** copies USB identifiers, tablet and SDK
-versions, the automatic request and the last SDK error. It excludes captured
-images and the examination reference. It does not probe or list advertised
-modes. The details are also logged with Android logcat tag `Otoscopy`.
+versions, advertised video formats/resolutions/frame intervals, endpoint capacity
+estimates, the selected request, the last SDK error, and raw USB descriptors in
+hex. It excludes captured images and the examination reference. Copying these
+details uses the cached information; it does not reopen or query the camera.
+Details are also logged with Android logcat tag `Otoscopy` (long log entries may be
+truncated, so use the clipboard for the complete descriptor dump).
 
 The requested mode shown in diagnostics is not a measurement of frames received.
 VisioForge's logcat line `USB camera ready: WxH@fps FORMAT` reports its negotiated
 mode. An otoscope working as a Windows webcam does not establish compatibility
-with Android's USB transport or the SDK's native bridge. Removing mode switching
-is not a confirmed fix for tablet power-offs or every older otoscope; physical
-device testing is still required.
+with Android's USB transport or the SDK's native bridge. The Windows Camera app's
+image-size list alone also does not establish USB video formats or frame rates.
+Descriptor-based selection addresses the format/bandwidth path, but is not a
+confirmed fix for tablet power-offs or every older otoscope; physical device
+testing is still required. If the OtoCam still reports that it accepted streaming
+but delivered no frames, copy the new camera details before closing the view.
 
 ## Save and export
 
@@ -238,6 +273,18 @@ every native hang.
 
 ## Verification
 
+Run the descriptor/mode-selection regression checks without MAUI or a camera:
+
+```sh
+dotnet run --project Tests/OtoscopyModes/OtoscopyModes.Tests.csproj --configuration Release
+```
+
+These use synthetic USB/UVC descriptors and the production parser. They cover
+square resolutions, raw bandwidth limits, exact discrete intervals, the pinned
+SDK's continuous-range limits, MJPEG/bulk/SuperSpeed behavior, endpoint/interface
+isolation, unsupported GUIDs and malformed/truncated descriptors. They do not
+emulate native USB transfers or establish compatibility with a physical OtoCam.
+
 Run the archive checks without MAUI workloads or a USB camera:
 
 ```sh
@@ -261,6 +308,8 @@ verify USB-driver behavior or resolve the reported tablet power-offs.
 Official references:
 
 - [Android USB capture guide](https://www.visioforge.com/help/docs/dotnet/general/guides/android-usb-camera/)
+- [USB isochronous endpoint capacity](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/transfer-data-to-isochronous-endpoints)
+- [Android USB descriptor access](https://developer.android.com/reference/android/hardware/usb/UsbDeviceConnection#getRawDescriptors())
 - [MAUI integration](https://www.visioforge.com/help/docs/dotnet/install/maui/)
 - [Video Capture SDK .NET](https://www.visioforge.com/video-capture-sdk-net)
 - [CommunityToolkit.Maui FileSaver](https://learn.microsoft.com/dotnet/communitytoolkit/maui/essentials/file-saver)

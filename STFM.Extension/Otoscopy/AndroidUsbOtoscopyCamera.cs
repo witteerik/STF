@@ -41,13 +41,15 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
     private int deviceGeneration;
     private string? lastError;
     private string deviceDetails = "No USB camera has been opened yet.";
+    private string modeDetails = "USB video descriptors have not been read yet.";
+    private string requestedMode = "Not selected yet.";
 
     public View Preview => preview;
     public bool IsPreviewReady => preview.GetVideoView() is not null;
     public bool IsConnected => isConnected;
     public string Diagnostics => $"{deviceDetails}\n" +
-        "Requested mode: Automatic (1280x720 @ 30 fps preference; SDK selects an advertised mode).\n" +
-        $"Last camera/SDK error: {lastError ?? "none"}";
+        $"Requested mode: {requestedMode}\n" +
+        $"Last camera/SDK error: {lastError ?? "none"}\n{modeDetails}";
     public event EventHandler? DevicesChanged;
     public event EventHandler<OtoscopyCameraErrorEventArgs>? Error;
 
@@ -112,6 +114,8 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
         cancellationToken.ThrowIfCancellationRequested();
         lastError = null;
         deviceDetails = $"Camera: {selected.Name}";
+        modeDetails = "USB video descriptors have not been read yet.";
+        requestedMode = "Not selected yet.";
         var nativeView = preview.GetVideoView()
             ?? throw new InvalidOperationException("The camera preview is not ready. Tap Reconnect to try again.");
 
@@ -139,16 +143,38 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
         await WaitForProcessShutdownAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
-        // Restore the original automatic request. GetModes is deliberately not
-        // called: it would add a separate native USB open/close before streaming.
+        // Read standard descriptors only, after permission and before capture.
+        // Do not call GetModes: it opens the native streaming bridge separately.
+        // In particular, 720x720 YUY2 @24 needs 24.88 MB/s, above the USB 2.0
+        // high-speed isochronous ceiling even before headers. Request a declared
+        // lower rate (or smaller frame) instead of asking the SDK to try that mode.
+        var capabilities = ReadCapabilities(device);
+        cancellationToken.ThrowIfCancellationRequested();
+        var selection = capabilities?.Select();
+        if (selection is null && capabilities is { Modes.Count: > 0 })
+        {
+            lastError = capabilities.HasSupportedFormat
+                ? "No advertised mode fits the Android capture SDK's frame-rate and USB compatibility limits. Copy camera details for analysis. No stream was started."
+                : "The camera's video interface advertises no MJPEG or YUY2 modes supported by the Android capture SDK. Copy camera details for analysis. No stream was started.";
+            requestedMode = "None: no compatible advertised mode.";
+            throw new InvalidOperationException(lastError);
+        }
         var source = new AndroidUVCSourceSettings
         {
             Device = device,
-            Width = 1280,
-            Height = 720,
-            FrameRate = new VideoFrameRate(30),
-            Format = AndroidUVCFrameFormat.Unknown
+            Width = selection?.Mode.Width ?? 1280,
+            Height = selection?.Mode.Height ?? 720,
+            FrameRate = selection is null ? new VideoFrameRate(30)
+                : new VideoFrameRate(10_000_000u, selection.Interval100Ns),
+            Format = selection?.Mode.Format switch
+            {
+                "MJPEG" => AndroidUVCFrameFormat.MJPEG,
+                "YUY2" => AndroidUVCFrameFormat.YUY2,
+                _ => AndroidUVCFrameFormat.Unknown
+            }
         };
+        requestedMode = selection?.Describe() ??
+            "Automatic 1280x720 @30 preference (no parsed video modes; SDK chooses the mode).";
         global::Android.Util.Log.Info("Otoscopy", Diagnostics);
 
         connectedDeviceId = selected.Id;
@@ -184,10 +210,46 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
 
             isConnected = true;
         }
-        catch
+        catch (Exception exception)
         {
+            if (exception is not OperationCanceledException)
+                lastError ??= exception.Message;
             await DisconnectAsync();
             throw;
+        }
+    }
+
+    private UvcCameraCapabilities? ReadCapabilities(UsbDevice device)
+    {
+        try
+        {
+            using var manager = context.GetSystemService(Context.UsbService) as UsbManager
+                ?? throw new InvalidOperationException("Android USB service unavailable.");
+            using var connection = manager.OpenDevice(device)
+                ?? throw new InvalidOperationException("Unable to open the USB descriptor handle.");
+            byte[] descriptors;
+            try
+            {
+                descriptors = connection.GetRawDescriptors()
+                    ?? throw new InvalidOperationException("Android returned no USB descriptors.");
+            }
+            finally
+            {
+                // This handle never claims an interface, changes alternate settings,
+                // submits video transfers, or issues a UVC PROBE/COMMIT/reset.
+                // Close it before allowing the capture SDK to open the camera.
+                connection.Close();
+            }
+            var capabilities = UvcCameraCapabilities.Parse(descriptors);
+            modeDetails = capabilities.Describe() + "\nRaw USB descriptors (hex):\n" + Convert.ToHexString(descriptors);
+            return capabilities;
+        }
+        catch (Exception exception)
+        {
+            // Descriptor access must not disable cameras that already worked via
+            // the SDK. Retain the original automatic preference in this case.
+            modeDetails = $"USB descriptor read failed: {exception.GetType().Name}: {exception.Message}";
+            return null;
         }
     }
 

@@ -499,10 +499,10 @@ public partial class OtoscopyView : ContentView
 
     private void CopyDetailsClicked(object? sender, EventArgs e) => RunSafely(async () =>
     {
-        // Device identity and SDK errors only; never include images or the reference.
+        // Device identity, advertised modes and SDK errors; never images or the reference.
         await Clipboard.Default.SetTextAsync(camera.Diagnostics);
         if (ownerPage is not null)
-            await ownerPage.DisplayAlertAsync("Camera details copied", "The USB camera details and last SDK error are on the clipboard.", "OK");
+            await ownerPage.DisplayAlertAsync("Camera details copied", "The USB camera details, video-mode information and last camera error are on the clipboard.", "OK");
     });
 
     private void CaptureLeftClicked(object? sender, EventArgs e) => RunSafely(() => CaptureAsync(OtoscopyEar.Left));
