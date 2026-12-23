@@ -40,6 +40,11 @@
 		<!--<WindowsPackageType>MSIX</WindowsPackageType>-->
 	</PropertyGroup>
 
+	<!-- .NET 10 targets API 36. Include 32-bit ARM for Android 12 tablets as well. -->
+	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+		<RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == '' and '$(RuntimeIdentifiers)' == ''">android-arm;android-arm64;android-x64</RuntimeIdentifiers>
+	</PropertyGroup>
+
 	<PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
 		<WindowsPackageType>None</WindowsPackageType>
 		<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
@@ -67,14 +72,15 @@
 		<None Remove="Resources\Splash\splash.svg" />
 	</ItemGroup>
 
-	<ItemGroup>
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
 		<AndroidNativeLibrary Include="Platforms\Android\native-libs\arm64-v8a\liblibostfdspandroid.so">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</AndroidNativeLibrary>
 		<AndroidNativeLibrary Include="Platforms\Android\native-libs\armeabi-v7a\liblibostfdspandroid.so">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</AndroidNativeLibrary>
-		<AndroidNativeLibrary Include="Platforms\Android\native-libs\x86\liblibostfdspandroid.so">
+		<AndroidNativeLibrary Include="Platforms\Android\native-libs\x86\liblibostfdspandroid.so"
+			Condition="Exists('Platforms\Android\native-libs\x86\liblibostfdspandroid.so') or '$(BuildAndroidNativeDsp)' == 'true'">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</AndroidNativeLibrary>
 		<AndroidNativeLibrary Include="Platforms\Android\native-libs\x86_64\liblibostfdspandroid.so">
@@ -82,7 +88,7 @@
 		</AndroidNativeLibrary>
 	</ItemGroup>
 
-	<ItemGroup>
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
 		<Content Include="Platforms\Windows\native-libs\libostfdsp_Win32.dll" Link="libostfdsp_Win32.dll" CopyToOutputDirectory="PreserveNewest">
 		</Content>
 		<Content Include="Platforms\Windows\native-libs\libostfdsp_x64.dll" Link="libostfdsp_x64.dll" CopyToOutputDirectory="PreserveNewest">

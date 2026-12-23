@@ -293,6 +293,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         {
             // Initializing STFM
             await STFM.StfmBase.InitializeSTFM(AudioSystemSpecification.MediaPlayerTypes.Default);
+            if (!STFM.StfmBase.IsInitialized) return;
 
             // Selecting transducer
             var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;

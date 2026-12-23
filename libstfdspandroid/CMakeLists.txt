@@ -27,6 +27,15 @@ target_link_libraries(libstfdspandroid
 		${android-log-lib}
 )
 
+# Keep 64-bit ELF segments usable on both 4 KB and 16 KB Android devices,
+# including when the build uses an NDK older than r28.
+if(ANDROID AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+	target_link_options(libstfdspandroid PRIVATE
+		"-Wl,-z,max-page-size=16384"
+		"-Wl,-z,common-page-size=16384"
+	)
+endif()
+
 target_compile_definitions(libstfdspandroid PRIVATE STFDSPANDROID_EXPORTS)
 
 target_compile_options(libstfdspandroid PRIVATE

@@ -56,10 +56,23 @@ namespace STFM
                     cacheCallbacksAttached = true;
                 }
 
-                await CheckAndSetStfLogRootFolder(RequestExternalStoragePermission);
+#if ANDROID
+                // Check once, before touching any shared directories.
+                if (await CheckAndroidPermissionsAsync(RequestExternalStoragePermission) is string failure)
+                {
+                    if (!CloseAppOnAudioFailure)
+                        throw new UnauthorizedAccessException(failure);
+
+                    await Messager.MsgBoxAsync(failure + " Restart STF after granting access.",
+                        Messager.MsgBoxStyle.Information, "Permission required");
+                    Messager.RequestCloseApp();
+                    return;
+                }
+#endif
+                await CheckAndSetStfLogRootFolder();
                 await SetupMediaFromPackage();
-                await CheckAndSetMediaRootDirectory(RequestExternalStoragePermission);
-                await CheckAndSetTestResultsRootFolder(RequestExternalStoragePermission);
+                await CheckAndSetMediaRootDirectory();
+                await CheckAndSetTestResultsRootFolder();
                 Globals.StfBase.InitializeSTF(GetCurrentPlatform(), MediaPlayerType, Globals.StfBase.MediaRootDirectory);
 
                 if (Globals.StfBase.CurrentMediaPlayerType == AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased)
@@ -108,7 +121,7 @@ namespace STFM
         }
 
 
-        async static Task CheckAndSetMediaRootDirectory(bool RequestExternalStoragePermission)
+        async static Task CheckAndSetMediaRootDirectory()
         {
             // Trying to read the MediaRootDirectory from pevious app sessions
             Globals.StfBase.MediaRootDirectory = ReadMediaRootDirectory();
@@ -120,18 +133,6 @@ namespace STFM
             if (DeviceInfo.Current.Platform == DevicePlatform.iOS)
             {
                 throw new NotImplementedException("Media folder location is not yet implemented for iOS");
-            }
-            else if (DeviceInfo.Current.Platform == DevicePlatform.Android)
-            {
-                // Setting default folder name
-                if (Globals.StfBase.MediaRootDirectory == "")
-                {
-                    //var b = System.IO.Directory.Exists("/usr/share");
-                    //StfBase.MediaRootDirectory = "/storage/emulated/0/OstfMedia";
-                }
-
-                // Checking for permissions
-                await CheckPermissions(RequestExternalStoragePermission);
             }
 
             // Checking if it seems to be the correct folder
@@ -177,7 +178,7 @@ namespace STFM
 
 
 
-        async static Task CheckAndSetTestResultsRootFolder(bool RequestExternalStoragePermission)
+        async static Task CheckAndSetTestResultsRootFolder()
         {
             // Trying to read the TestResultsRootFolder from pevious app sessions
             SharedSpeechTestObjects.TestResultsRootFolder = ReadTestResultRootDirectory();
@@ -189,11 +190,6 @@ namespace STFM
             if (DeviceInfo.Current.Platform == DevicePlatform.iOS)
             {
                 throw new NotImplementedException("Test results root folder location is not yet implemented for iOS");
-            }
-            else if (DeviceInfo.Current.Platform == DevicePlatform.Android)
-            {
-                // Checking for permissions
-                await CheckPermissions(RequestExternalStoragePermission);
             }
 
             // Checking if the folder exists
@@ -277,8 +273,6 @@ namespace STFM
                 // As we us the apps own storage spave here, we do not need to request user permission.
                 TargetDataFolder = Path.Combine(FileSystem.AppDataDirectory, "Media");
 
-                // Checking for permissions
-                // await CheckPermissions();
                 //#if ANDROID
                 //                // Get the real public Documents folder on Android
                 //                TargetDataFolder = Path.Combine(Android.OS.Environment.ExternalStorageDirectory.AbsolutePath, "Documents");
@@ -357,7 +351,7 @@ namespace STFM
         }
 
 
-        async static Task CheckAndSetStfLogRootFolder(bool RequestExternalStoragePermission)
+        async static Task CheckAndSetStfLogRootFolder()
         {
 
             // Trying to read the logFilePath from pevious app sessions
@@ -370,11 +364,6 @@ namespace STFM
             if (DeviceInfo.Current.Platform == DevicePlatform.iOS)
             {
                 throw new NotImplementedException("Setting STF log root folder location is not yet implemented for iOS");
-            }
-            else if (DeviceInfo.Current.Platform == DevicePlatform.Android)
-            {
-                // Checking for permissions
-                await CheckPermissions(RequestExternalStoragePermission);
             }
 
             // Checking if the folder exists
@@ -585,102 +574,77 @@ namespace STFM
         }
 
 
-        async static Task CheckPermissions(bool RequestExternalStoragePermission)
-        {
-
-            bool hasMicrophonePermission = await Permissions.CheckStatusAsync<Permissions.Microphone>() == PermissionStatus.Granted;
-
-            if (hasMicrophonePermission == false)
-            {
-                var status = await Permissions.RequestAsync<Permissions.Microphone>();
-                if (status != PermissionStatus.Granted)
-                {
-                    await Messager.MsgBoxAsync("You chose to not allow microphone use. The application does not work without it. The application will now shut down. Please restart it and try again.", Messager.MsgBoxStyle.Information, "A needed permission was denied");
-                    Messager.RequestCloseApp();
-                }
-            }
-
-            if (RequestExternalStoragePermission)
-            {
-                bool hasStorageReadPermission = await Permissions.CheckStatusAsync<Permissions.StorageRead>() == PermissionStatus.Granted;
-                bool hasStorageWritePermission = await Permissions.CheckStatusAsync<Permissions.StorageWrite>() == PermissionStatus.Granted;
-
-                if (hasStorageReadPermission == false)
-                {
-                    var status = await Permissions.RequestAsync<Permissions.StorageRead>();
-                    if (status != PermissionStatus.Granted)
-                    {
-                        await Messager.MsgBoxAsync("You chose to not allow reading from storage. The application does not work without it. The application will now shut down. Please restart it and try again.", Messager.MsgBoxStyle.Information, "A needed permission was denied");
-                        Messager.RequestCloseApp();
-                    }
-                }
-
-                if (hasStorageWritePermission == false)
-                {
-                    var status = await Permissions.RequestAsync<Permissions.StorageWrite>();
-                    if (status != PermissionStatus.Granted)
-                    {
-                        await Messager.MsgBoxAsync("You chose to not allow writing to storage. The application does not work without it. The application will now shut down. Please restart it and try again.", Messager.MsgBoxStyle.Information, "A needed permission was denied");
-                        Messager.RequestCloseApp();
-                    }
-                }
-
 #if ANDROID
+        static async Task<string?> CheckAndroidPermissionsAsync(bool requestExternalStorage)
+        {
+            if (await Permissions.CheckStatusAsync<Permissions.Microphone>() != PermissionStatus.Granted &&
+                await Permissions.RequestAsync<Permissions.Microphone>() != PermissionStatus.Granted)
+                return "Allow microphone access in Android settings.";
 
-            // Temporarily leaves kiosk mode to allow the system dialog to appear
-            var context = Platform.CurrentActivity ?? Android.App.Application.Context;
-            var dpm = (Android.App.Admin.DevicePolicyManager)context.GetSystemService(Android.Content.Context.DevicePolicyService);
-            bool wasInKioskMode = false;
-            Activity activity = context as Activity;
-            if (dpm.IsDeviceOwnerApp(context.PackageName) && activity != null)
+            // STF opens arbitrary shared media, log and result paths via System.IO.
+            // Legacy StorageRead/Write grants do not authorize that access.
+            if (!requestExternalStorage || Android.OS.Environment.IsExternalStorageManager)
+                return null;
+
+            try
             {
-                // Temporarily allow user to leave kiosk mode
-                activity.StopLockTask(); // unlocks temporarily
-                wasInKioskMode = true;
+                await RequestAllFilesAccessPermission();
             }
-
-            await RequestAllFilesAccessPermission();
-
-            // Checking if the user switched to allow all files (on android)
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+            catch (Exception ex) when (ex is ActivityNotFoundException or Java.Lang.SecurityException)
             {
-
-                bool hasAllFilesAccess = await WaitForAllFilesAccessAsync(30); // wait up to 30 seconds
-
-                if (!hasAllFilesAccess)
-                {
-                    await Messager.MsgBoxAsync("The app does not have permission to manage all files. You must allow access to manage all files in the system settings for the app to function correctly. The application will now shut down. Please restart it and try again.", Messager.MsgBoxStyle.Information, "A needed permission was denied");
-                    Messager.RequestCloseApp();
-                }
-
+                System.Diagnostics.Debug.WriteLine(ex);
             }
-
-            // Re-enter kiosk mode
-            if (wasInKioskMode && activity != null)
-            {
-                activity.StartLockTask();
-            }
-
-#endif
-
-            }
-
+            return Android.OS.Environment.IsExternalStorageManager ? null :
+                "Allow All files access for this app in Android settings to use shared STF folders.";
         }
+#endif
 
         public async static Task RequestAllFilesAccessPermission()
         {
-
 #if ANDROID
+            if (Android.OS.Environment.IsExternalStorageManager) return;
+            await Messager.MsgBoxAsync("STF uses shared folders for test materials, logs and results. " +
+                "Enable All files access for this app, then return to STF.",
+                Messager.MsgBoxStyle.Information, "Shared STF folders");
 
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.R && !Android.OS.Environment.IsExternalStorageManager)
+            var activity = Platform.CurrentActivity;
+            if (activity is null || activity.IsFinishing || activity.IsDestroyed) return;
+
+            var policy = activity.GetSystemService(Context.DevicePolicyService) as Android.App.Admin.DevicePolicyManager;
+            var manager = activity.GetSystemService(Context.ActivityService) as ActivityManager;
+            bool restoreLock = policy?.IsDeviceOwnerApp(activity.PackageName) == true &&
+                manager?.LockTaskModeState == LockTaskMode.Locked;
+
+            // Wait for Settings to return before using the grant or opening a picker.
+            var returned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnActivityStateChanged(object? sender, ActivityStateChangedEventArgs args)
             {
-                // Notifying the user of coming manual approval of "all files"
-                await Messager.MsgBoxAsync("This app need to have permission to manage all files to function correctly. Press OK to open a system settings where you can 'Allow access to manage all files'.", Messager.MsgBoxStyle.Information, "Manual approval of permission to access all files");
+                if (args.Activity == activity && args.State is ActivityState.Resumed or ActivityState.Destroyed)
+                    returned.TrySetResult(true);
+            }
 
-                Intent intent = new Intent(Settings.ActionManageAppAllFilesAccessPermission);
-                intent.SetData(Android.Net.Uri.Parse($"package:{Android.App.Application.Context.PackageName}"));
-                intent.AddFlags(ActivityFlags.NewTask);
-                Android.App.Application.Context.StartActivity(intent);
+            if (restoreLock) activity.StopLockTask();
+            Platform.ActivityStateChanged += OnActivityStateChanged;
+            try
+            {
+                using var intent = new Intent(Settings.ActionManageAppAllFilesAccessPermission);
+                intent.SetData(Android.Net.Uri.Parse($"package:{activity.PackageName}"));
+                try
+                {
+                    activity.StartActivity(intent);
+                }
+                catch (ActivityNotFoundException)
+                {
+                    using var fallback = new Intent(Settings.ActionManageAllFilesAccessPermission);
+                    activity.StartActivity(fallback);
+                }
+                await returned.Task;
+            }
+            finally
+            {
+                Platform.ActivityStateChanged -= OnActivityStateChanged;
+                if (restoreLock && !activity.IsFinishing && !activity.IsDestroyed)
+                    activity.StartLockTask();
             }
 #endif
         }

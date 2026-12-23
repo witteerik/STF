@@ -119,6 +119,10 @@ namespace STFM
 
             if (Globals.StfBase.SoundPlayer == null)
             {
+                await Messager.MsgBoxAsync("Silence notifications and other interruptions before testing. " +
+                    "STF adjusts media volume only. If you use Do Not Disturb, make sure it allows media audio.",
+                    Messager.MsgBoxStyle.Information, "Before audio testing", "OK");
+
                 // Initiates the sound player with the mixer of the first available transducer
                 DuplexMixer SelectedMixer = AllTranducers[0].Mixer;
 
@@ -165,13 +169,6 @@ namespace STFM
             if (IsStreaming) throw new InvalidOperationException("A streaming source is already active.");
             if (!IsPlaying)
             {
-                if (audioTrack is AudioTrack previousTrack)
-                {
-                    StopWorkerThreads(previousTrack);
-                    previousTrack.Release();
-                    previousTrack.Dispose();
-                    audioTrack = null;
-                }
                 CurrentFormat = new WaveFormat(SampleRate, 32, source.OutputChannels, "",
                     WaveFormat.WaveFormatEncodings.IeeeFloatingPoints);
                 StartPlayer();
@@ -304,7 +301,7 @@ namespace STFM
 
         private bool IsRequiredOutputRoute(AudioTrack track)
         {
-            var device = track.RoutedDevice;
+            var device = AndroidPlaybackChecks.GetOutput(track, out _);
             return device is not null &&
                 AudioSettings.SelectedOutputDeviceName == device.ProductName + "+" + device.Type;
         }
@@ -386,7 +383,7 @@ namespace STFM
         Object audioTrack = null; // This is declared as an Object instead of AudioTrack since it will otherwise register an error in the Visual Studio editor.
 
         private System.Threading.SpinLock callbackSpinLock = new System.Threading.SpinLock();
-        private System.Threading.SpinLock audioCheckSpinLock = new System.Threading.SpinLock();
+        private readonly object audioCheckLock = new();
 
         private STFN.Core.Audio.BufferHolder[] OutputSoundA;
         private STFN.Core.Audio.BufferHolder[] OutputSoundB;
@@ -418,6 +415,7 @@ namespace STFM
         int buffersSent = 0;
 
         volatile bool runAudioCheckLoop = false;
+        private volatile bool audioSettingsVerified;
 
         volatile bool runTalkBackLoop = true;
 
@@ -436,6 +434,15 @@ namespace STFM
             if (DeviceInfo.Current.Platform == DevicePlatform.Android)
             {
 
+                // A format change must not leave the old writer/monitor running.
+                if (audioTrack is AudioTrack previous)
+                {
+                    StopWorkerThreads(previous);
+                    previous.Release();
+                    previous.Dispose();
+                    audioTrack = null;
+                }
+                audioSettingsVerified = false;
                 this.SampleRate = (int)CurrentFormat.SampleRate;
                 NumberOfOutputChannels = Mixer.GetHighestOutputChannel();
 
@@ -505,8 +512,7 @@ namespace STFM
 
                 //Setting both sounds to silent sound
                 SilentSound = [new STFN.Core.Audio.BufferHolder(NumberOfOutputChannels, AudioSettings.FramesPerBuffer)];
-                OutputSoundA = SilentSound;
-                OutputSoundB = SilentSound;
+                ResetLegacyOutput();
 
                 castAudioTrack.SetStartThresholdInFrames(2);
 
@@ -687,7 +693,7 @@ namespace STFM
             {
                 // Raising event FatalPlayerError
                 FatalPlayerError?.Invoke();
-                //throw new Exception("The AndroidAudioTrackPlayer is no longer running, and was unable to restart!");
+                return false;
             }
 
             double BitdepthScaling;
@@ -765,7 +771,12 @@ namespace STFM
 
                             if ((buffersSent - buffersAheadOfPlayback) < buffersPlayed)
                             {
-                                NewSoundBuffer(castAudioTrack);
+                                // Let Android establish the route, but do not consume
+                                // test samples before the first successful volume check.
+                                if (audioSettingsVerified)
+                                    NewSoundBuffer(castAudioTrack);
+                                else if (castAudioTrack.Write(SilentBuffer, 0, SilentBuffer.Length, WriteMode.Blocking) == SilentBuffer.Length)
+                                    buffersSent++;
                             };
                         }
                         catch (Exception)
@@ -791,194 +802,67 @@ namespace STFM
             } while (runBufferLoop == true);
         }
 
-        /// <summary>
-        /// The current method starts a loop
-        /// </summary>
         [SupportedOSPlatform("Android31.0")]
         private void AudioSettingsCheckLoop()
         {
-
-            AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-            int checkInterval = 500;
-
-            do
+            while (runAudioCheckLoop)
             {
-                if (castAudioTrack != null)
+                if (!CheckAudioSettings())
                 {
-                    if (castAudioTrack.State == AudioTrackState.Initialized)
+                    if (runAudioCheckLoop)
                     {
-                        if (CheckAudioSettings() == false && runAudioCheckLoop)
-                        {
-                            // Playback should stop immediately and 
-                            Dispose();
-
-                            // Raising event FatalPlayerError
-                            FatalPlayerError?.Invoke();
-                        }
+                        Dispose();
+                        FatalPlayerError?.Invoke();
                     }
+                    return;
                 }
-
-                Thread.Sleep(checkInterval);
-
-            } while (runAudioCheckLoop == true);
-
+                audioSettingsVerified = true;
+                Thread.Sleep(500);
+            }
         }
 
         [SupportedOSPlatform("Android31.0")]
         public bool CheckAudioSettings()
         {
-            if (!runAudioCheckLoop) return false;
-
-            // This method checks to ensure that the intended output device is selected, and that the intended android media volume is set as intended, and that all other volume types are set to zero volume.
-            // If the current sound setting are not as intended, an attempt is made to to correct them. If not possible to correct the settings, false is returned, otherwise (if all is fine) true is returned.
-            // The method should be called regularly (twice a second?) on a background thread, administered by the current SpeechTest.
-
-            // Declaring a spin lock taken variable
-            bool spinLockTaken = false;
-
-            // Attempts to enter a spin lock to avoid multiple threads calling before complete
-            audioCheckSpinLock.Enter(ref spinLockTaken);
-
-            try
+            // Startup and the monitor can check concurrently. Android service
+            // calls can block, so do not hold a spin lock across them.
+            lock (audioCheckLock)
             {
+                if (!runAudioCheckLoop || audioTrack is not AudioTrack track)
+                    return false;
 
-                AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-
-                TrackStatus trackStatus = castAudioTrack.SetVolume((float)1); // This is a linear gain. The AudioTrack .NET implementation seem to lack a method for retrieving the maxVolume (why?). It seems to be set to unity by default.
-                //Nontheless, we set it to unity to ensure a gain of zero dB. (N.B. This volume is not the same as the one set for Audiomanager SetStreamVolume, see https://developer.android.com/reference/android/media/AudioTrack#setVolume(float))
-
-                // Checks that the player is alive
-                if (castAudioTrack == null)
+                try
                 {
-                    // Attempting to start the device
-                    StartPlayer();
-
-                    // Try referencing the new player instance
-                    castAudioTrack = (AudioTrack)audioTrack;
-
-                    // Checking if start was possible
-                    if (castAudioTrack == null)
-                    {
-                        // The player could not be started
-
+                    // Do not start a second pair of worker threads from the monitor.
+                    // Unity track gain and the calibrated system media index are independent.
+                    if (track.State != AudioTrackState.Initialized || track.PlayState != PlayState.Playing ||
+                        track.StreamType != Android.Media.Stream.Music || track.SetVolume(1f) != TrackStatus.Success)
                         return false;
-                    }
-                }
 
-                if (castAudioTrack.PlayState != PlayState.Playing)
-                {
-                    if (!runAudioCheckLoop || IsStreaming) return false;
-                    // Attempting to start the device
-                    StartPlayer();
-
-                    // Try referencing the new player instance
-                    castAudioTrack = (AudioTrack)audioTrack;
-
-                    // Checking if start was possible
-                    if (castAudioTrack == null)
-                    {
-                        // The player could not be started
-
+                    if (Android.App.Application.Context.GetSystemService(Context.AudioService) is not AudioManager manager ||
+                        !CheckAndSetRequiredMainOutputDevice(manager))
                         return false;
-                    }
+
+                    CheckTalkBackAudioDevice(manager);
+                    return AndroidPlaybackChecks.EnsureMediaVolume(manager, Mixer.HostVolumeOutputLevel, IsStreaming);
                 }
-
-                if (castAudioTrack.PlayState != PlayState.Playing)
+                catch (Java.Lang.SecurityException ex)
                 {
-                    // The player still does not play
-
+                    // Device policy may restrict even media volume. Never proceed
+                    // with an unverified level or request global DND access here.
+                    System.Diagnostics.Debug.WriteLine(ex);
+                    Messager.MsgBox("Android blocked access to audio settings. Check that media playback is allowed " +
+                        "and the configured media volume is available, then retry.", Messager.MsgBoxStyle.Exclamation, "Audio settings");
                     return false;
                 }
-
-                AudioTrack castaudioTrack = (AudioTrack)audioTrack;
-                if (castaudioTrack.StreamType != Android.Media.Stream.Music)
+                catch (Exception ex)
                 {
-                    Messager.MsgBoxAsync("AudioTrack no longer Music!" + castaudioTrack.StreamType.ToString());
-                }
-
-                AudioManager audioManager = Android.App.Application.Context.GetSystemService(Context.AudioService) as Android.Media.AudioManager;
-
-                //Checks that the main AudioTrack has the correct output device set
-                if (CheckAndSetRequiredMainOutputDevice(audioManager) == false)
-                {
-                    // A non-allowed sound player has been selected, returning false. 
+                    System.Diagnostics.Debug.WriteLine(ex);
+                    Messager.MsgBox("Could not verify the audio device and media volume. " + ex.Message,
+                        Messager.MsgBoxStyle.Exclamation, "Audio settings");
                     return false;
                 }
-
-                //Checks that the talkback AudioTrack has the correct output device set
-                CheckTalkBackAudioDevice(audioManager);
-                // For now, we igonore any errors in talkback and let testing proceed
-
-                int? MaxVol = audioManager?.GetStreamMaxVolume(Android.Media.Stream.Music);
-                int? MinVol = audioManager?.GetStreamMinVolume(Android.Media.Stream.Music);
-                int? currentVolume = audioManager?.GetStreamVolume(Android.Media.Stream.Music);
-                //audioManager?.GetStreamVolumeDb(Android.Media.Stream.Music);
-                int volumeRange = MaxVol.Value - MinVol.Value;
-                int indendedVolume = (int)Math.Clamp((double)((double)Mixer.HostVolumeOutputLevel / (double)100) * (double)volumeRange, (double)MinVol.Value, (double)MaxVol.Value);
-
-                if (indendedVolume != currentVolume)
-                {
-                    if (IsStreaming) return false;
-                    audioManager?.SetStreamVolume(Android.Media.Stream.Music, indendedVolume, VolumeNotificationFlags.RemoveSoundAndVibrate);
-
-                    // Checking that the correct volume was also set
-                    currentVolume = audioManager?.GetStreamVolume(Android.Media.Stream.Music);
-                    indendedVolume = (int)Math.Clamp((double)((double)Mixer.HostVolumeOutputLevel / (double)100) * (double)volumeRange, (double)MinVol.Value, (double)MaxVol.Value);
-
-                    if (indendedVolume != currentVolume)
-                    {
-                        // The volume is still incorrect
-
-                        return false;
-                    }
-                }
-
-                List<Android.Media.Stream> streamTypesToSilence = new List<Android.Media.Stream> {
-                    //Android.Media.Stream.NotificationDefault,
-                    Android.Media.Stream.VoiceCall,
-                    Android.Media.Stream.System,
-                    Android.Media.Stream.Ring,
-                    Android.Media.Stream.Alarm,
-                    Android.Media.Stream.Notification,
-                    Android.Media.Stream.Dtmf,
-                    //Android.Media.Stream.Accessibility  // I'm not sure what permission has to be requested to change this Accessibility volume. Leaving it for now.
-                };
-
-                for (int i = 0; i < streamTypesToSilence.Count; i++)
-                {
-                    Android.Media.Stream currentStreamToToSilence = streamTypesToSilence[i];
-
-                    int? TargetMinVol = audioManager?.GetStreamMinVolume(currentStreamToToSilence);
-                    int? currentStreamVolume = audioManager?.GetStreamVolume(currentStreamToToSilence);
-                    if (currentStreamVolume.HasValue)
-                    {
-                        if (currentStreamVolume != TargetMinVol)
-                        {
-                            audioManager?.SetStreamVolume(currentStreamToToSilence, TargetMinVol.Value, VolumeNotificationFlags.RemoveSoundAndVibrate);
-                        }
-                        // Checking that the volume changed
-                        currentStreamVolume = audioManager?.GetStreamVolume(currentStreamToToSilence);
-                        if (currentStreamVolume != TargetMinVol.Value)
-                        {
-
-                            return false;
-                        }
-                    }
-                }
-
-                // Everything should be fine
-
-                return true;
-
             }
-            catch (Exception ex)
-            {
-                Messager.MsgBox("The following error has occured in the CheckAudioSettings method!\n\n" + ex.ToString());
-
-                return false;
-            }
-            finally { if (spinLockTaken) audioCheckSpinLock.Exit(); }
-
         }
 
         private void NewSoundBuffer(object castAudioTrack_in)
@@ -1464,7 +1348,8 @@ namespace STFM
                 // Trying to get the currently selected output device 
                 if (audioManager == null) { audioManager = Android.App.Application.Context.GetSystemService(Context.AudioService) as Android.Media.AudioManager; }
                 var devices = audioManager.GetDevices(GetDevicesTargets.Outputs);
-                AudioDeviceInfo CurrentlySelectedOutputDevice = castAudioTrack.RoutedDevice;
+                var CurrentlySelectedOutputDevice = AndroidPlaybackChecks.GetOutput(castAudioTrack, out bool mirrored);
+                if (mirrored) return false;
 
                 if (CurrentlySelectedOutputDevice != null)
                 {
@@ -1879,7 +1764,7 @@ namespace STFM
 
         public override void EnsureDeclared()
         {
-            // This permission is a special case and does not need to be declared in the AndroidManifest.xml
+            // Only hosts opting into ACCESS_NOTIFICATION_POLICY should use this helper.
         }
 
         public override bool ShouldShowRationale()

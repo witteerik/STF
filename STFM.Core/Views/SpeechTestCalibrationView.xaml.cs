@@ -57,6 +57,7 @@ public partial class SpeechTestCalibrationView : ContentView
     {
 
         await InitializeSTFM();
+        if (!STFM.StfmBase.IsInitialized) return;
 
         // Adding events
         Transducer_ComboBox.SelectedIndexChanged += Transducer_ComboBox_SelectedIndexChanged;
