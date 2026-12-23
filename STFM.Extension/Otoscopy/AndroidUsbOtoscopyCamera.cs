@@ -23,6 +23,8 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
     // Closing a view may stop waiting while native shutdown continues. A new view
     // must join that shutdown too, and must never bypass a failed native cleanup.
     private static Task processShutdownTask = Task.CompletedTask;
+    private readonly OtoscopyDiagnosticHistory sdkHistory = new();
+    private string? sdkLogDirectory;
     private readonly VideoView preview = new()
     {
         HorizontalOptions = LayoutOptions.Fill,
@@ -52,6 +54,9 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
         $"Last camera/SDK error: {lastError ?? "none"}\n{modeDetails}";
     public event EventHandler? DevicesChanged;
     public event EventHandler<OtoscopyCameraErrorEventArgs>? Error;
+
+    // The exported report includes files; internal status logging stays lightweight.
+    string IOtoscopyCamera.Diagnostics => $"{Diagnostics}\n\n{sdkHistory.Describe(sdkLogDirectory)}";
 
     public Task<IReadOnlyList<OtoscopyCameraDevice>> GetCamerasAsync(CancellationToken cancellationToken)
     {
@@ -112,6 +117,8 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
         await DisconnectAsync();
         await WaitForProcessShutdownAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
+        sdkHistory.Clear();
+        sdkLogDirectory = null;
         lastError = null;
         deviceDetails = $"Camera: {selected.Name}";
         modeDetails = "USB video descriptors have not been read yet.";
@@ -145,9 +152,8 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
 
         // Read standard descriptors only, after permission and before capture.
         // Do not call GetModes: it opens the native streaming bridge separately.
-        // In particular, 720x720 YUY2 @24 needs 24.88 MB/s, above the USB 2.0
-        // high-speed isochronous ceiling even before headers. Request a declared
-        // lower rate (or smaller frame) instead of asking the SDK to try that mode.
+        // Apply the high-speed isochronous budget only to isochronous endpoints.
+        // Bulk cameras such as OTOcam300 retain their advertised mode candidates.
         var capabilities = ReadCapabilities(device);
         cancellationToken.ThrowIfCancellationRequested();
         var selection = capabilities?.Select();
@@ -182,6 +188,7 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
 
         var newCore = new VideoCaptureCoreX(nativeView)
         {
+            Debug_Telemetry = false,
             Video_Source = source,
             Video_Play = true,
             Audio_Play = false,
@@ -195,6 +202,11 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
         newCore.OnError += CoreOnError;
         try
         {
+            // Temporary detailed diagnostics for the OTOcam300. This does not
+            // probe another mode, reopen the device, or change stream settings.
+            if (device.VendorId == 0x0C33 && device.ProductId == 0x0302)
+                EnableOtoCamDiagnostics(newCore);
+
             // StartAsync and snapshots have no cancellable overload. Keep ownership until
             // each native operation finishes; never dispose an engine underneath it.
             if (!await newCore.StartAsync())
@@ -427,15 +439,48 @@ internal sealed class AndroidUsbOtoscopyCamera : IOtoscopyCamera
         }
     }
 
+    private void EnableOtoCamDiagnostics(VideoCaptureCoreX capture)
+    {
+        try
+        {
+            // Previous native shutdown has completed before reaching this point.
+            // This private directory contains only otoscopy diagnostic files.
+            var directory = Path.Combine(FileSystem.CacheDirectory, "otoscopy-sdk");
+            Directory.CreateDirectory(directory);
+            foreach (var file in Directory.EnumerateFiles(directory))
+                File.Delete(file);
+            capture.Debug_Dir = directory;
+            capture.Debug_Mode = true;
+            sdkLogDirectory = directory;
+            sdkHistory.Add("Detailed OTOcam300 SDK logging enabled for this connection attempt.");
+        }
+        catch (Exception exception)
+        {
+            // Optional diagnostics must never prevent an otherwise working camera.
+            sdkHistory.Add($"Could not enable SDK file logging: {exception.Message}");
+        }
+    }
+
     private void CoreOnError(object? sender, ErrorsEventArgs args)
     {
         if (!ReferenceEquals(sender, core))
             return;
-        lastError = args.Message;
-        global::Android.Util.Log.Warn("Otoscopy", Diagnostics);
+
+        sdkHistory.Add($"{args.Timestamp:O} [{args.Level}] {args.CallSite}: {args.Message}\n{args.StackTrace}");
+        // OnError also carries informational messages and warnings. Treating
+        // those as fatal can stop capture merely because debug logging is on.
+        if (args.Level != DebugLevel.Error)
+            return;
+
+        var message = string.IsNullOrWhiteSpace(args.Message) ? "Unspecified camera SDK error." : args.Message;
+        global::Android.Util.Log.Warn("Otoscopy", message);
+        // Preserve the first failure: a later generic 'stopped in Ready' error
+        // must not replace it or queue another disconnect in the view.
+        if (Interlocked.CompareExchange(ref lastError, message, null) is not null)
+            return;
         isConnected = false;
         Interlocked.Increment(ref deviceGeneration);
-        Error?.Invoke(this, new OtoscopyCameraErrorEventArgs(args.Message));
+        Error?.Invoke(this, new OtoscopyCameraErrorEventArgs(message));
     }
 
     private void UsbDevicesChanged(Intent? intent)
