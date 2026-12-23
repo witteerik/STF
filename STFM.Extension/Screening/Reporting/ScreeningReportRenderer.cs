@@ -163,7 +163,7 @@ public static class ScreeningReportRenderer
             else if (page == 1) SecondPage(canvas);
             else NotesPage(canvas, page);
             Line(canvas, Margin, 794, A4Width - Margin, 794, SKColor.Parse("#CCD5DB"), .7f);
-            Text(canvas, "Resonic Audiology · Hörselscreening", Margin, 811, 8.5f, muted);
+            Text(canvas, "HTC · Hörselscreening", Margin, 811, 8.5f, muted);
             Text(canvas, $"{data.Id.ToString("N")[..12]} · Sida {page + 1} av {PageCount}", A4Width - Margin, 811, 8.5f, muted, right: true);
         }
 
