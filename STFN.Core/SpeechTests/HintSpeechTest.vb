@@ -456,6 +456,8 @@ Public Class HintSpeechTest
         CurrentTestTrial.TrialEventList.Add(New ResponseViewEvent With {.TickTime = System.Math.Max(1, 1000 * TestWordPresentationTime), .Type = ResponseViewEvent.ResponseViewEventTypes.ShowResponseAlternatives})
         CurrentTestTrial.TrialEventList.Add(New ResponseViewEvent With {.TickTime = System.Math.Max(1, 1000 * (TestWordPresentationTime + MaximumResponseTime)), .Type = ResponseViewEvent.ResponseViewEventTypes.ShowResponseTimesOut})
 
+        'CurrentTestTrial.Sound.WriteWaveFile(IO.Path.Combine(SharedSpeechTestObjects.TestResultsRootFolder, CurrentTestTrial.SpeechMaterialComponent.PrimaryStringRepresentation & ".wav"))
+
     End Sub
 
 
