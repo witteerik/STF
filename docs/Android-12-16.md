@@ -70,3 +70,39 @@ Lenovo and the Android 16 Samsung with the intended USB hardware.
 
 The host playback tests use test doubles. Device routing, Android permission
 dialogs, audio levels and camera operation require the physical setup.
+
+## Checking choppy speech playback
+
+The Android player receives one mixed sound per trial. For HINT and Matrix
+(Hagerman), speech and masker have already been summed by the STF mixer.
+QuickSiP can prepare trials ahead of time. The static version loads premixed
+recordings. Use the same sample rate, media set, output route and transducer
+settings when comparing two builds of a test.
+
+1. Before updating, enable **Export all played sounds** (Swedish **Exportera
+   alla uppspelade ljud**) on the welcome screen for a demo trial. Listen to
+   the corresponding WAV in the log directory under `PlayedSoundsLog` on
+   Windows. This is the input to the player, before hardware channel gains
+   and crossfades. A defect already in the WAV calls for investigating the
+   media and mixer. Turn export off for timing tests, since it adds file I/O.
+2. Keep `BufferSize = 1024` in the `AudioTrackBased` section of
+   `AudioSystem/AudioSystemSpecification.txt` under the media root. Put it
+   before the first `<New transducer>`. Restart the app after editing.
+3. With the updated build, use `adb logcat -v time -s STF.Audio`. Repeat
+   several HINT and Hagerman sentences and QuickSiP on the Samsung and Lenovo.
+   Check the speaker and USB routes separately with the correct configuration.
+   Note the `Queue` line and any `Underruns +` messages during a sentence.
+   The counter belongs to one AudioTrack and resets when it is recreated.
+   An increase during playback indicates that the Android application buffer
+   ran dry. A stable count cannot exclude device processing or downstream gaps.
+4. If the WAV is clean but playback still breaks up, repeat with
+   `BufferSize = 2048` and compare the log, then restore the original value.
+   Check levels, left/right routing, onset timing, fades and Békésy on the
+   intended hardware before collecting results. Discard interrupted trials.
+
+`block` is the configured number of frames STF renders at a time (1024 frames
+are 21.3 ms at 48 kHz). `buffer` and `capacity` are Android's effective and
+maximum queue sizes in frames. Regular playback requests at least 50 ms or
+one STF block, whichever is larger. The extra room can increase onset latency.
+Békésy requests one block on a separate track. Android can adjust either
+request for the actual route. No test timing or level constants are changed.

@@ -167,11 +167,11 @@ namespace STFM
                 Enumerable.Range(1, StreamingOutputChannels).Any(channel => !Mixer.OutputRouting.ContainsKey(channel)))
                 throw new NotSupportedException("Adaptive AudioTrack playback requires contiguous hardware channels starting at channel 1.");
             if (IsStreaming) throw new InvalidOperationException("A streaming source is already active.");
-            if (!IsPlaying)
+            if (!IsPlaying || !adaptiveTrack)
             {
                 CurrentFormat = new WaveFormat(SampleRate, 32, source.OutputChannels, "",
                     WaveFormat.WaveFormatEncodings.IeeeFloatingPoints);
-                StartPlayer();
+                StartPlayer(adaptive: true);
             }
             var track = audioTrack as AudioTrack
                 ?? throw new InvalidOperationException("The configured AudioTrack could not be opened.");
@@ -213,14 +213,7 @@ namespace STFM
         }
 
         // The caller holds callbackSpinLock. Never resume pre-streaming sounds.
-        private void ResetLegacyOutput()
-        {
-            NewSound = null;
-            OutputSoundA = SilentSound;
-            OutputSoundB = SilentSound;
-            PositionA = PositionB = CrossFadeProgress = 0;
-            CurrentOutputSound = OutputSounds.OutputSoundA;
-        }
+        private void ResetLegacyOutput() => pcmPlayback?.Reset();
 
         private void FailStreamingLocked()
         {
@@ -276,7 +269,6 @@ namespace STFM
                     }
                     offset += count;
                 }
-                buffersSent++;
                 if (!streamingBlockWritten) streamingUnderrunCount = track.UnderrunCount;
                 streamingBlockWritten = true;
             }
@@ -385,34 +377,16 @@ namespace STFM
         private System.Threading.SpinLock callbackSpinLock = new System.Threading.SpinLock();
         private readonly object audioCheckLock = new();
 
-        private STFN.Core.Audio.BufferHolder[] OutputSoundA;
-        private STFN.Core.Audio.BufferHolder[] OutputSoundB;
-        private STFN.Core.Audio.BufferHolder[] NewSound;
-        private STFN.Core.Audio.BufferHolder[] SilentSound;
-
+        private AndroidPcmPlayback? pcmPlayback;
         private float[] OverlapFadeInArray;
         private float[] OverlapFadeOutArray;
-
-        private int PositionA;
-        private int PositionB;
-        private int CrossFadeProgress;
-
-        private OutputSounds CurrentOutputSound = OutputSounds.OutputSoundA;
-        private enum OutputSounds
-        {
-            OutputSoundA,
-            OutputSoundB,
-            FadingToB,
-            FadingToA,
-        }
-
-        private float[] SilentBuffer = new float[512];
-        private float[] PlaybackBuffer = new float[512];
-        int NumberOfOutputChannels; // This corresponds to the number higest numbered physical output channel on the selected device.
+        private float[] SilentBuffer = [];
+        private int NumberOfOutputChannels;
+        private bool adaptiveTrack;
+        private const string AudioTag = "STF.Audio";
         int SampleRate;
 
         volatile bool runBufferLoop = false;
-        int buffersSent = 0;
 
         volatile bool runAudioCheckLoop = false;
         private volatile bool audioSettingsVerified;
@@ -428,7 +402,7 @@ namespace STFM
 
 
         [SupportedOSPlatform("Android31.0")]
-        void StartPlayer()
+        void StartPlayer(bool adaptive = false)
         {
 
             if (DeviceInfo.Current.Platform == DevicePlatform.Android)
@@ -444,13 +418,16 @@ namespace STFM
                 }
                 audioSettingsVerified = false;
                 this.SampleRate = (int)CurrentFormat.SampleRate;
-                NumberOfOutputChannels = Mixer.GetHighestOutputChannel();
+                // One float per selected index, including on a sparse USB channel mask.
+                NumberOfOutputChannels = Mixer.OutputRouting.Count;
+                adaptiveTrack = adaptive;
 
                 if (currentOverlapDuration == null) { currentOverlapDuration = 0.05; } // This value is default, set only on first call
                 SetOverlapDuration(currentOverlapDuration.Value);
 
                 SilentBuffer = new float[AudioSettings.FramesPerBuffer * NumberOfOutputChannels];
-                PlaybackBuffer = new float[AudioSettings.FramesPerBuffer * NumberOfOutputChannels];
+                pcmPlayback = new AndroidPcmPlayback(NumberOfOutputChannels, AudioSettings.FramesPerBuffer,
+                    OverlapFadeInArray, OverlapFadeOutArray);
 
                 // Cretaing a ChannelIndexMask representing the output channels
                 // Define a bit array containing boolean values for channels 1-32 ?
@@ -465,7 +442,6 @@ namespace STFM
                     }
                     else
                     {
-                        // Maybe this will also require true, and that silent buffers are sent to these channels. Probably it will work with false, but then the Buffer stucture may need to be adjusted 
                         channelInclusionList.Add(false);
                     }
                 }
@@ -493,7 +469,11 @@ namespace STFM
                     .SetChannelIndexMask(ChannelIndexMask)
                     .Build());
 
-                audioTrackBuilder.SetBufferSizeInBytes(sizeof(float) * NumberOfOutputChannels * AudioSettings.FramesPerBuffer);
+                // The device queue and the STF render block are independent.
+                // Keep the configured request for latency-sensitive Békésy tracking.
+                int queueFrames = adaptive ? AudioSettings.FramesPerBuffer :
+                    Math.Max(AudioSettings.FramesPerBuffer, SampleRate / 20);
+                audioTrackBuilder.SetBufferSizeInBytes(checked(sizeof(float) * NumberOfOutputChannels * queueFrames));
 
                 audioTrackBuilder.SetAudioAttributes(new Android.Media.AudioAttributes.Builder()
                     .SetUsage(AudioUsageKind.Media)
@@ -506,15 +486,9 @@ namespace STFM
                 // Building the audio tracks
                 audioTrack = audioTrackBuilder.Build();
 
-                buffersSent = 0;
-
                 AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-
-                //Setting both sounds to silent sound
-                SilentSound = [new STFN.Core.Audio.BufferHolder(NumberOfOutputChannels, AudioSettings.FramesPerBuffer)];
-                ResetLegacyOutput();
-
-                castAudioTrack.SetStartThresholdInFrames(2);
+                // Keep the platform start threshold (in frames). The writer
+                // fills the queue with silence until the initial checks pass.
 
                 // Start the AudioTrack
                 castAudioTrack.Play();
@@ -651,8 +625,7 @@ namespace STFM
         public void FadeOutPlayback()
         {
             StopStreaming();
-            //Doing fade out by swapping to SilentSound
-            NewSound = SilentSound;
+            pcmPlayback?.FadeOut();
         }
 
         public Sound GetRecordedSound(bool ClearRecordingBuffer)
@@ -675,7 +648,7 @@ namespace STFM
                 return false;
             }
 
-            if (CurrentFormat == null)
+            if (CurrentFormat == null || adaptiveTrack)
             {
                 CurrentFormat = NewOutputSound.WaveFormat;
                 StartPlayer();
@@ -732,8 +705,11 @@ namespace STFM
                     break;
             }
 
-            //'Setting NewSound to the NewOutputSound to indicate that the output sound should be swapped by the callback
-            NewSound = STFN.Core.Audio.BufferHolder.CreateBufferHoldersOnNewThread(ref NewOutputSound, ref Mixer, AudioSettings.FramesPerBuffer, ref NumberOfOutputChannels, BitdepthScaling);
+            var track = (AudioTrack)audioTrack;
+            Android.Util.Log.Info(AudioTag, $"Queue: rate={track.SampleRate} channels={track.ChannelCount} " +
+                $"block={AudioSettings.FramesPerBuffer} buffer={track.BufferSizeInFrames} " +
+                $"capacity={track.BufferCapacityInFrames} underruns={track.UnderrunCount}");
+            pcmPlayback!.Queue(NewOutputSound, Mixer, BitdepthScaling);
 
             //Exports the output sound
             if (NewOutputSound != null)
@@ -751,60 +727,72 @@ namespace STFM
 
         private void BufferLoop()
         {
-
-            AudioTrack castAudioTrack = (AudioTrack)audioTrack;
-            int localFramesPerBuffer = AudioSettings.FramesPerBuffer;
-            double checkTimesPerBuffer = 5;
-            int bufferNeedCheckInterval = (int)(((double)1000 * ((double)localFramesPerBuffer / (double)CurrentFormat.SampleRate)) / checkTimesPerBuffer);
-
-            do
+            var track = (AudioTrack)audioTrack;
+            Func<bool> running = () => runBufferLoop;
+            try
             {
+                Android.OS.Process.SetThreadPriority(Android.OS.ThreadPriority.Audio);
+            }
+            catch (Java.Lang.SecurityException)
+            {
+                Android.Util.Log.Warn(AudioTag, "Audio thread priority unavailable.");
+            }
 
-                if (castAudioTrack != null)
+            try
+            {
+                // A blocking write already waits for space. Polling a delayed
+                // playback head and sleeping here can starve the device.
+                while (runBufferLoop)
                 {
-                    if (castAudioTrack.State == AudioTrackState.Initialized)
+                    if (!audioSettingsVerified)
                     {
-                        try
-                        {
-                            int buffersPlayed = (int)System.Math.Floor((double)castAudioTrack.PlaybackHeadPosition / (double)localFramesPerBuffer);
-                            int buffersAheadOfPlayback = 2;
-
-                            if ((buffersSent - buffersAheadOfPlayback) < buffersPlayed)
-                            {
-                                // Let Android establish the route, but do not consume
-                                // test samples before the first successful volume check.
-                                if (audioSettingsVerified)
-                                    NewSoundBuffer(castAudioTrack);
-                                else if (castAudioTrack.Write(SilentBuffer, 0, SilentBuffer.Length, WriteMode.Blocking) == SilentBuffer.Length)
-                                    buffersSent++;
-                            };
-                        }
-                        catch (Exception)
-                        {
-                            //throw;
-                        }
+                        AndroidPcmPlayback.WriteBlock(track, SilentBuffer, NumberOfOutputChannels, running);
+                        continue;
                     }
+
+                    IAudioSampleSource? source;
+                    float[] block;
+                    bool taken = false, started = false, finished = false;
+                    try
+                    {
+                        callbackSpinLock.Enter(ref taken);
+                        source = streamingSource;
+                        if (source is not null)
+                        {
+                            if (!PrepareStreamingBufferLocked(track, source)) return;
+                            block = streamingBuffer;
+                        }
+                        else
+                            block = pcmPlayback!.Read(out started, out finished);
+                    }
+                    finally { if (taken) callbackSpinLock.Exit(); }
+
+                    // Neither callbacks nor blocking device I/O belong inside the lock.
+                    if (started) StartedSwappingOutputSounds?.Invoke();
+                    if (finished) FinishedSwappingOutputSounds?.Invoke();
+                    if (source is not null)
+                        WriteStreamingBuffer(track, source, block);
                     else
-                    {
-                        // Stops the loop if castAudioTrack no longer refers to any instance, or is in a non-initialized state
-                        if (castAudioTrack.State == AudioTrackState.Initialized)
-                        {
-                            runBufferLoop = false;
-                        }
-                    }
+                        AndroidPcmPlayback.WriteBlock(track, block, NumberOfOutputChannels, running);
                 }
-                else
-                {
-                    // Stops the loop if castAudioTrack no longer refers to any instance, or is in a non-initialized state
-                    runBufferLoop = false;
-                }
-                Thread.Sleep(bufferNeedCheckInterval);
-            } while (runBufferLoop == true);
+            }
+            catch (Exception ex)
+            {
+                if (!runBufferLoop) return;
+                Android.Util.Log.Error(AudioTag, $"Playback stopped: {ex}");
+                runBufferLoop = runAudioCheckLoop = false;
+                StopStreaming();
+                try { track.Pause(); track.Flush(); } catch { }
+                var handlers = FatalPlayerError;
+                ThreadPool.QueueUserWorkItem(_ => handlers?.Invoke());
+            }
         }
 
         [SupportedOSPlatform("Android31.0")]
         private void AudioSettingsCheckLoop()
         {
+            var track = (AudioTrack)audioTrack;
+            int lastUnderruns = track.UnderrunCount;
             while (runAudioCheckLoop)
             {
                 if (!CheckAudioSettings())
@@ -815,6 +803,13 @@ namespace STFM
                         FatalPlayerError?.Invoke();
                     }
                     return;
+                }
+                int underruns = track.UnderrunCount;
+                if (underruns != lastUnderruns)
+                {
+                    Android.Util.Log.Warn(AudioTag, $"Underruns +{underruns - lastUnderruns} " +
+                        $"(total={underruns}, rate={track.SampleRate}, buffer={track.BufferSizeInFrames})");
+                    lastUnderruns = underruns;
                 }
                 audioSettingsVerified = true;
                 Thread.Sleep(500);
@@ -864,299 +859,6 @@ namespace STFM
                 }
             }
         }
-
-        private void NewSoundBuffer(object castAudioTrack_in)
-        {
-
-            // Sending a buffer tick to the controller
-            // Temporarily outcommented, until better solutions are fixed:
-            // SendMessageToController(PlayBack.ISoundPlayerControl.MessagesFromSoundPlayer.NewBufferTick);
-
-            // Declaring a spin lock taken variable
-            bool spinLockTaken = false;
-
-            bool playSilence = false;
-
-            // Attempts to enter a spin lock to avoid multiple threads calling before complete
-            callbackSpinLock.Enter(ref spinLockTaken);
-            try
-            {
-            var source = Volatile.Read(ref streamingSource);
-            if (source is not null)
-            {
-                var track = (AudioTrack)castAudioTrack_in;
-                if (!PrepareStreamingBufferLocked(track, source)) return;
-                var buffer = streamingBuffer;
-                callbackSpinLock.Exit();
-                spinLockTaken = false;
-                WriteStreamingBuffer(track, source, buffer);
-                return;
-            }
-
-            // Checking if the current sound should be swapped (if there is a new sound in NewSound)
-            if (NewSound != null)
-            {
-                // Swapping sound
-                switch (CurrentOutputSound)
-                {
-                    case OutputSounds.OutputSoundA:
-                    case OutputSounds.FadingToA:
-                        OutputSoundB = NewSound;
-                        NewSound = null;
-                        CurrentOutputSound = OutputSounds.FadingToB;
-                        PositionB = 0;
-                        break;
-
-                    case OutputSounds.OutputSoundB:
-                    case OutputSounds.FadingToB:
-                        OutputSoundA = NewSound;
-                        NewSound = null;
-                        CurrentOutputSound = OutputSounds.FadingToA;
-                        PositionA = 0;
-                        break;
-                }
-
-                // Setting CrossFadeProgress to 0 since a new fade period has begun
-                CrossFadeProgress = 0;
-
-                // Raising event StartedSwappingOutputSounds
-                StartedSwappingOutputSounds?.Invoke();
-            }
-
-            // Ignoring Checking current positions to see if an EndOfBufferAlert should be sent
-
-            //Copying buffers 
-            switch (CurrentOutputSound)
-            {
-                case OutputSounds.OutputSoundA:
-                    if (PositionA >= OutputSoundA.Length)
-                    {
-                        playSilence = true;
-                    }
-                    else
-                    {
-                        PlaybackBuffer = OutputSoundA[PositionA].InterleavedSampleArray;
-                        PositionA += 1;
-                    }
-                    break;
-
-                case OutputSounds.OutputSoundB:
-
-                    if (PositionB >= OutputSoundB.Length)
-                    {
-                        playSilence = true;
-                    }
-                    else
-                    {
-                        PlaybackBuffer = OutputSoundB[PositionB].InterleavedSampleArray;
-                        PositionB += 1;
-                    }
-                    break;
-
-                case OutputSounds.FadingToA:
-
-                    if (PositionA < OutputSoundA.Length && PositionB < OutputSoundB.Length)
-                    {
-                        // Mixing sound A and B to the buffer
-                        for (int j = 0; j < PlaybackBuffer.Length; j++)
-                        {
-                            PlaybackBuffer[j] = OutputSoundB[PositionB].InterleavedSampleArray[j] * OverlapFadeOutArray[CrossFadeProgress] + OutputSoundA[PositionA].InterleavedSampleArray[j] * OverlapFadeInArray[CrossFadeProgress];
-                            CrossFadeProgress += 1;
-                        }
-                    }
-                    else if (PositionA < OutputSoundA.Length && PositionB >= OutputSoundB.Length)
-                    {
-                        // Copying only sound A to the buffer
-                        for (int j = 0; j < PlaybackBuffer.Length; j++)
-                        {
-                            PlaybackBuffer[j] = OutputSoundA[PositionA].InterleavedSampleArray[j] * OverlapFadeInArray[CrossFadeProgress];
-                            CrossFadeProgress += 1;
-                        }
-                    }
-                    else if (PositionA >= OutputSoundA.Length && PositionB < OutputSoundB.Length)
-                    {
-                        // Copying only sound B to the buffer
-                        for (int j = 0; j < PlaybackBuffer.Length; j++)
-                        {
-                            PlaybackBuffer[j] = OutputSoundB[PositionB].InterleavedSampleArray[j] * OverlapFadeOutArray[CrossFadeProgress];
-                            CrossFadeProgress += 1;
-                        }
-                    }
-                    else
-                    {
-                        // End of both sounds: Copying silence
-                        CrossFadeProgress = FadeArrayLength();
-                        playSilence = true;
-                    }
-
-                    PositionA += 1;
-                    PositionB += 1;
-
-                    if (CrossFadeProgress >= FadeArrayLength() - 1)
-                    {
-                        CurrentOutputSound = OutputSounds.OutputSoundA;
-                        CrossFadeProgress = 0;
-
-                        // Raising event FinishedSwappingOutputSounds
-                        FinishedSwappingOutputSounds?.Invoke();
-
-                    }
-                    break;
-
-                case OutputSounds.FadingToB:
-
-                    if (PositionA < OutputSoundA.Length && PositionB < OutputSoundB.Length)
-                    {
-                        // Mixing sound A and B to the buffer
-                        for (int j = 0; j < PlaybackBuffer.Length; j++)
-                        {
-                            PlaybackBuffer[j] = OutputSoundB[PositionB].InterleavedSampleArray[j] * OverlapFadeInArray[CrossFadeProgress] + OutputSoundA[PositionA].InterleavedSampleArray[j] * OverlapFadeOutArray[CrossFadeProgress];
-                            CrossFadeProgress += 1;
-                        }
-                    }
-                    else if (PositionA < OutputSoundA.Length && PositionB >= OutputSoundB.Length)
-                    {
-                        // Copying only sound A to the buffer
-                        for (int j = 0; j < PlaybackBuffer.Length; j++)
-                        {
-                            PlaybackBuffer[j] = OutputSoundA[PositionA].InterleavedSampleArray[j] * OverlapFadeOutArray[CrossFadeProgress];
-                            CrossFadeProgress += 1;
-                        }
-                    }
-                    else if (PositionA >= OutputSoundA.Length && PositionB < OutputSoundB.Length)
-                    {
-                        // Copying only sound B to the buffer
-                        for (int j = 0; j < PlaybackBuffer.Length; j++)
-                        {
-                            PlaybackBuffer[j] = OutputSoundB[PositionB].InterleavedSampleArray[j] * OverlapFadeInArray[CrossFadeProgress];
-                            CrossFadeProgress += 1;
-                        }
-                    }
-                    else
-                    {
-                        // End of both sounds: Copying silence
-                        CrossFadeProgress = FadeArrayLength();
-                        playSilence = true;
-                    }
-
-                    PositionA += 1;
-                    PositionB += 1;
-
-                    if (CrossFadeProgress >= FadeArrayLength() - 1)
-                    {
-                        CurrentOutputSound = OutputSounds.OutputSoundB;
-                        CrossFadeProgress = 0;
-
-                        // Raising event FinishedSwappingOutputSounds
-                        FinishedSwappingOutputSounds?.Invoke();
-                    }
-                    break;
-            }
-
-            AudioTrack castAudioTrack = (AudioTrack)castAudioTrack_in;
-
-            if (castAudioTrack != null)
-            {
-                if (castAudioTrack.State == AudioTrackState.Initialized)
-                {
-
-                    if (playSilence == false)
-                    {
-                        try
-                        {
-
-                            int retVal = castAudioTrack.Write(PlaybackBuffer, 0, PlaybackBuffer.Length, WriteMode.Blocking);
-                            buffersSent += 1;
-
-                            //Console.WriteLine(SilentBuffer.Length.ToString());
-                            //Console.WriteLine(buffersSent + " " + retVal.ToString());
-
-                            //if (retVal != PlaybackBuffer.Length)
-                            //{
-
-                            //    switch (retVal)
-                            //    {
-                            //        case -3: //AudioTrack.ErrorInvalidOperation
-                            //            break;
-
-                            //        case -2: //AudioTrack.ErrorBadValue
-                            //            break;
-
-                            //        case -6: //AudioTrack.ErrorDeadObject
-                            //            break;
-
-                            //        case -1: //AudioTrack.Error
-                            //            break;
-
-                            //        default:
-                            //            break;
-                            //    }
-                            //}
-                        }
-                        catch (Exception)
-                        {
-                            //throw;
-                        }
-                    }
-                    else
-                    {
-                        try
-                        {
-
-                            int retVal = castAudioTrack.Write(SilentBuffer, 0, SilentBuffer.Length, WriteMode.Blocking);
-                            buffersSent += 1;
-
-                            //Console.WriteLine(SilentBuffer.Length.ToString());
-                            //Console.WriteLine(buffersSent + " " + retVal.ToString());
-
-                            //if (retVal != SilentBuffer.Length)
-                            //{
-
-                            //    switch (retVal)
-                            //    {
-                            //        case -3: //AudioTrack.ErrorInvalidOperation
-                            //            break;
-
-                            //        case -2: //AudioTrack.ErrorBadValue
-                            //            break;
-
-                            //        case -6: //AudioTrack.ErrorDeadObject
-                            //            break;
-
-                            //        case -1: //AudioTrack.Error
-                            //            break;
-
-                            //        default:
-                            //            break;
-                            //    }
-                            //}
-                        }
-                        catch (Exception)
-                        {
-                            //throw;
-                        }
-                    }
-                }
-                else
-                {
-                    //throw;
-                }
-            }
-            else
-            {
-                //throw;
-            }
-
-            }
-            finally { if (spinLockTaken) callbackSpinLock.Exit(); }
-        }
-
-
-        private int FadeArrayLength()
-        {
-            return NumberOfOutputChannels * _OverlapFrameCount;
-        }
-
 
         private int _OverlapFrameCount;
 

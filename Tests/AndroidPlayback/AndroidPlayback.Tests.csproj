@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../STFN.Core/STFN.Core.vbproj" />
+    <Compile Include="../../STFM.Core/Platforms/Android/AndroidPcmPlayback.cs" Link="AndroidPcmPlayback.cs" />
     <Compile Include="../../STFM.Core/Platforms/Android/AndroidPlaybackChecks.cs" Link="AndroidPlaybackChecks.cs" />
   </ItemGroup>
 </Project>
