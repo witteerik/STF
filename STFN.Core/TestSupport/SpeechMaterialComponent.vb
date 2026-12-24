@@ -1746,6 +1746,9 @@ Public Class SpeechMaterialComponent
         Dim CustomVariablesDatabases As New SortedList(Of String, CustomVariablesDatabase)
 
         Dim IdsUsed As New SortedSet(Of String)
+        ' Keep duplicate-ID validation above the lookup. Only previously attached
+        ' nodes may be parents, and file order determines sibling order.
+        Dim loaded As New Dictionary(Of String, SpeechMaterialComponent)(StringComparer.Ordinal)
 
         Dim SequentiallyOrderedLists As Boolean = False
         Dim SequentiallyOrderedSentences As Boolean = False
@@ -1906,14 +1909,19 @@ Public Class SpeechMaterialComponent
             If Output Is Nothing Then
                 Output = NewComponent
             Else
-                If Output.AddComponent(NewComponent, ParentId) = False Then
+                Dim parent As SpeechMaterialComponent = Nothing
+                If Not loaded.TryGetValue(ParentId, parent) Then
                     Throw New ArgumentException("Failed to add speech material component defined by the following line in the file : " & SpeechMaterialComponentFilePath & vbCrLf & Line)
                 End If
+                NewComponent.ParentComponent = parent
+                parent.ChildComponents.Add(NewComponent)
             End If
+            loaded.Add(NewComponent.Id, NewComponent)
 
         Next
 
         'Storing the setup variables
+        If Output Is Nothing Then Throw New IO.InvalidDataException("The speech material contains no components.")
         Output.SequentiallyOrderedLists = SequentiallyOrderedLists
         Output.SequentiallyOrderedSentences = SequentiallyOrderedSentences
         Output.SequentiallyOrderedWords = SequentiallyOrderedWords

@@ -116,8 +116,9 @@ Public MustInherit Class SpeechTest
             Else
                 If SpeechMaterialSpecification.SpeechMaterial Is Nothing Then
                     SpeechMaterial = SpeechMaterialComponent.LoadSpeechMaterial(SpeechMaterialSpecification.GetSpeechMaterialFilePath(), SpeechMaterialSpecification.GetTestRootPath())
-                    SpeechMaterialSpecification.SpeechMaterial = SpeechMaterial
+                    If SpeechMaterial Is Nothing Then Throw New IO.InvalidDataException("Unable to load " & SpeechMaterialName)
                     SpeechMaterial.ParentTestSpecification = SpeechMaterialSpecification
+                    SpeechMaterialSpecification.SpeechMaterial = SpeechMaterial
                 End If
 
                 If SpeechMaterialSpecification.SpeechMaterial Is Nothing Then
@@ -132,11 +133,22 @@ Public MustInherit Class SpeechTest
 
 #Region "MediaSets"
 
+    ' Repeated MAUI bindings must not clear and repopulate the picker list.
+    ' A new test instance still reads the current on-disk configuration.
+    Private mediaSetOwner As SpeechMaterialSpecification
+    Private availableMediaSetSnapshot As List(Of MediaSet)
+
     <ExludeFromPropertyListing>
     Public ReadOnly Property AvailableMediasets() As List(Of MediaSet)
         Get
-            SpeechMaterial.ParentTestSpecification.LoadAvailableMediaSetSpecifications()
-            Return SpeechMaterial.ParentTestSpecification.MediaSets
+            Dim owner = SpeechMaterial?.ParentTestSpecification
+            If owner Is Nothing Then Return New List(Of MediaSet)
+            If mediaSetOwner IsNot owner Then
+                owner.LoadAvailableMediaSetSpecifications()
+                availableMediaSetSnapshot = New List(Of MediaSet)(owner.MediaSets)
+                mediaSetOwner = owner
+            End If
+            Return availableMediaSetSnapshot
         End Get
     End Property
 
@@ -198,8 +210,10 @@ Public MustInherit Class SpeechTest
                     SupportedIrNames = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSetNames(MediaSet.WaveFileSampleRate)
                 ElseIf MediaSets.Count > 0 Then
                     SupportedIrNames = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSetNames(MediaSets(0).WaveFileSampleRate)
-                Else
+                ElseIf AvailableMediasets.Count > 0 Then
                     SupportedIrNames = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSetNames(AvailableMediasets(0).WaveFileSampleRate)
+                Else
+                    Return Output
                 End If
 
                 Dim AvaliableSets = Globals.StfBase.DirectionalSimulator.GetAllDirectionalSimulationSets()
@@ -1428,15 +1442,14 @@ Public MustInherit Class SpeechTest
             Return _Transducer
         End Get
         Set(value As AudioSystemSpecification)
+            If _Transducer Is value Then Return
             _Transducer = value
 
-            'Inactivates the use of simulated sound field is the transducer is not headphones
-            If _Transducer.IsHeadphones() = False Then SimulatedSoundField = False
-
-            'Inactivates contralateral masking if not supported
-            If Transducer.IsHeadphones = False Then ContralateralMasking = False
-            If Transducer.IsHeadphones = True And CurrentSpeechTest.SimulatedSoundField = True Then ContralateralMasking = False
-            If Transducer.IsHeadphones = True And CurrentSpeechTest.SimulatedSoundField = False And PhaseAudiometry = True Then ContralateralMasking = False
+            ' A picker can clear its selection while its items are being bound.
+            If value IsNot Nothing Then
+                If Not value.IsHeadphones() Then SimulatedSoundField = False
+                If Not value.IsHeadphones() OrElse SimulatedSoundField OrElse PhaseAudiometry Then ContralateralMasking = False
+            End If
 
             OnPropertyChanged()
 
@@ -1781,8 +1794,8 @@ Public MustInherit Class SpeechTest
                 If MediaSet.ContralateralMaskerAudioItems > 0 Then
                     If Transducer IsNot Nothing Then
                         If Transducer.IsHeadphones = True Then
-                            If CurrentSpeechTest.SimulatedSoundField = False Then
-                                If CurrentSpeechTest.PhaseAudiometry = False Then
+                            If SimulatedSoundField = False Then
+                                If PhaseAudiometry = False Then
                                     Return True
                                 End If
                             End If
@@ -1794,8 +1807,8 @@ Public MustInherit Class SpeechTest
                     If AvailableMediasets(0).ContralateralMaskerAudioItems > 0 Then
                         If Transducer IsNot Nothing Then
                             If Transducer.IsHeadphones = True Then
-                                If CurrentSpeechTest.SimulatedSoundField = False Then
-                                    If CurrentSpeechTest.PhaseAudiometry = False Then
+                                If SimulatedSoundField = False Then
+                                    If PhaseAudiometry = False Then
                                         Return True
                                     End If
                                 End If

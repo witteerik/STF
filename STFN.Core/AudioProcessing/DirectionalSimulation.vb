@@ -14,7 +14,10 @@ Public Class DirectionalSimulation
     Public Sub New()
 
         'Getting the path for the available impulse response sets
-        Dim AvailableIrSets = IO.File.ReadAllLines(IO.Path.Combine(Globals.StfBase.MediaRootDirectory, Globals.StfBase.AvailableImpulseResponseSetsFile), Text.Encoding.UTF8)
+        Dim indexPath = IO.Path.Combine(Globals.StfBase.MediaRootDirectory, Globals.StfBase.AvailableImpulseResponseSetsFile)
+        ' An installation without room responses has no simulation choices.
+        If Not IO.File.Exists(indexPath) Then Return
+        Dim AvailableIrSets = IO.File.ReadAllLines(indexPath, Text.Encoding.UTF8)
 
         For i = 0 To AvailableIrSets.Length - 1
 
@@ -129,14 +132,9 @@ Public Class DirectionalSimulation
 
         Dim AvailableSets = GetAvailableDirectionalSimulationSets(SelectedTransducer, SampleRate)
         If AvailableSets.Contains(DirectionalSimulationSetName) Then
+            Dim selected = BinauralImpulseReponseSets(DirectionalSimulationSetName)
+            selected.PrepareKernels(UsePrecalculatedBinauralDelays)
             Me._SelectedDirectionalSimulationSetName = DirectionalSimulationSetName
-
-            If UsePrecalculatedBinauralDelays = True Then
-                If BinauralImpulseReponseSets(Me._SelectedDirectionalSimulationSetName).LacksBinauralDelays = True Then
-                    BinauralImpulseReponseSets(Me._SelectedDirectionalSimulationSetName).CalculateBinauralDelay()
-                End If
-            End If
-
             Return True
         End If
         Return False
@@ -152,14 +150,9 @@ Public Class DirectionalSimulation
 
         Dim AvailableSets = GetAvailableDirectionalSimulationSets(SelectedTransducer)
         If AvailableSets.Contains(DirectionalSimulationSetName) Then
+            Dim selected = BinauralImpulseReponseSets(DirectionalSimulationSetName)
+            selected.PrepareKernels(UsePrecalculatedBinauralDelays)
             Me._SelectedDirectionalSimulationSetName = DirectionalSimulationSetName
-
-            If UsePrecalculatedBinauralDelays = True Then
-                If BinauralImpulseReponseSets(Me._SelectedDirectionalSimulationSetName).LacksBinauralDelays = True Then
-                    BinauralImpulseReponseSets(Me._SelectedDirectionalSimulationSetName).CalculateBinauralDelay()
-                End If
-            End If
-
             Return True
         End If
         Return False
@@ -351,25 +344,36 @@ Public Class BinauralImpulseReponseSet
 
     Public Property Name As String = ""
     Private _StereoKernels As New SortedList(Of String, StereoKernel)
-    Private Property StereoKernels As SortedList(Of String, StereoKernel)
+    Private ReadOnly kernelLock As New Object()
+    Private ReadOnly Property StereoKernels As SortedList(Of String, StereoKernel)
         Get
-            If _StereoKernels.Count = 0 Then
-                LoadDirectionalKernels(ImpulseResponseSetSpecificationFile)
-            End If
-            Return _StereoKernels
+            SyncLock kernelLock
+                If _StereoKernels.Count = 0 Then
+                    Try
+                        LoadDirectionalKernels(ImpulseResponseSetSpecificationFile)
+                    Catch
+                        ' Never use a partially loaded or uncalibrated set on retry.
+                        _StereoKernels.Clear()
+                        Throw
+                    End Try
+                End If
+                Return _StereoKernels
+            End SyncLock
         End Get
-        Set(value As SortedList(Of String, StereoKernel))
-            _StereoKernels = value
-        End Set
     End Property
 
+    Friend Sub PrepareKernels(ByVal precalculateDelays As Boolean)
+        SyncLock kernelLock
+            ' Finish loading the chosen set before it is used by mixing workers.
+            Dim loaded = StereoKernels
+            If precalculateDelays AndAlso LacksBinauralDelays Then CalculateBinauralDelay()
+        End SyncLock
+    End Sub
 
     Private _SampleRate As Integer = -1
     Public ReadOnly Property SampleRate As Integer
         Get
-            If _StereoKernels.Count = 0 Then
-                LoadDirectionalKernels(ImpulseResponseSetSpecificationFile)
-            End If
+            ' LoadMetaData already read this. Filtering a picker must not load WAVs.
             Return _SampleRate
         End Get
     End Property
@@ -534,6 +538,10 @@ Public Class BinauralImpulseReponseSet
             End If
 
         Next
+
+        ' Calibration asks for StereoKernels again. An empty set would re-enter
+        ' this loader until the process ran out of stack.
+        If _StereoKernels.Count = 0 Then Throw New IO.InvalidDataException("No impulse response locations in " & Name)
 
         'Adjusting calibration gain so that a signal with a C-weighted spectrum gets zero dB filter gain when the IR is used as a kernel in a convolution filter, in the front position (azimuth = 0, elevation = 0).
         'For this, the average gain of the left and the right ear IRs (in the front prosition) is used. 

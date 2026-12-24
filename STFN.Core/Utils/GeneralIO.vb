@@ -50,6 +50,9 @@ Namespace Utils
 
         Public Shared Function NormalizeCrossPlatformPath(ByVal InputPath As String) As String
 
+            ' Path.Combine skips the leading empty segment of an absolute Android path.
+            ' Keep the original root so file lookup never depends on the working directory.
+            Dim hasUnixRoot = IO.Path.DirectorySeparatorChar = "/"c AndAlso InputPath.StartsWith("/", StringComparison.Ordinal)
             Dim InputHasInitialDoubleBackslash As Boolean = False
             If InputPath.StartsWith("\\") Then InputHasInitialDoubleBackslash = True
 
@@ -58,6 +61,7 @@ Namespace Utils
             InputPath = InputPath.Replace("///", "/")
 
             InputPath = IO.Path.Combine(InputPath.Split("/"))
+            If hasUnixRoot Then InputPath = "/" & InputPath
 
             If InputHasInitialDoubleBackslash = True Then
                 'Reinserting the initial double backslash

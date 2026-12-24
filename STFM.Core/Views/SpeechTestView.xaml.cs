@@ -244,7 +244,7 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     ResponseView CurrentResponseView;
     TestResultsView CurrentTestResultsView;
-    Window CurrentExternalTestResultWindow;
+    Window? CurrentExternalTestResultWindow;
 
     string SelectedSpeechMaterialName = "";
 
@@ -416,75 +416,42 @@ public partial class SpeechTestView : ContentView, IDrawable
     private void SetLayoutConfiguration(LayoutConfiguration layoutConfiguration)
     {
 
-        MainSpeechTestGrid.Clear();
+        // Keep the three XAML children attached. In particular, do not detach
+        // the picker from its Android handler while its dialog is dismissing.
+        void Place(Grid panel, int column, int row, int width, int height)
+        {
+            MainSpeechTestGrid.SetColumn(panel, column);
+            MainSpeechTestGrid.SetRow(panel, row);
+            MainSpeechTestGrid.SetColumnSpan(panel, width);
+            MainSpeechTestGrid.SetRowSpan(panel, height);
+        }
+
+        TestSettingsGrid.IsVisible = layoutConfiguration is not (LayoutConfiguration.Response or LayoutConfiguration.Response_Result);
+        TestResultGrid.IsVisible = layoutConfiguration is LayoutConfiguration.Settings_Result or
+            LayoutConfiguration.Response_Result or LayoutConfiguration.Settings_Result_Response;
+        TestReponseGrid.IsVisible = layoutConfiguration is not (LayoutConfiguration.Settings or LayoutConfiguration.Settings_Result);
+
+        if (TestSettingsGrid.IsVisible)
+            Place(TestSettingsGrid, 0, 0, layoutConfiguration == LayoutConfiguration.Settings ? 2 : 1, 2);
 
         switch (layoutConfiguration)
         {
-            case LayoutConfiguration.Settings:
-
-                MainSpeechTestGrid.Add(TestSettingsGrid, 0, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestSettingsGrid, 2);
-                MainSpeechTestGrid.SetRowSpan(TestSettingsGrid, 2);
-
-                break;
             case LayoutConfiguration.Response:
-
-                MainSpeechTestGrid.Add(TestReponseGrid, 0, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestReponseGrid, 2);
-                MainSpeechTestGrid.SetRowSpan(TestReponseGrid, 2);
-
+                Place(TestReponseGrid, 0, 0, 2, 2);
                 break;
             case LayoutConfiguration.Settings_Response:
-
-                MainSpeechTestGrid.Add(TestSettingsGrid, 0, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestSettingsGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestSettingsGrid, 2);
-
-                MainSpeechTestGrid.Add(TestReponseGrid, 1, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestReponseGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestReponseGrid, 2);
-
+                Place(TestReponseGrid, 1, 0, 1, 2);
                 break;
             case LayoutConfiguration.Settings_Result:
-
-                MainSpeechTestGrid.Add(TestSettingsGrid, 0, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestSettingsGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestSettingsGrid, 2);
-
-                MainSpeechTestGrid.Add(TestResultGrid, 1, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestResultGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestResultGrid, 2);
-
+                Place(TestResultGrid, 1, 0, 1, 2);
                 break;
             case LayoutConfiguration.Response_Result:
-
-                MainSpeechTestGrid.Add(TestResultGrid, 0, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestResultGrid, 2);
-                MainSpeechTestGrid.SetRowSpan(TestResultGrid, 1);
-
-                MainSpeechTestGrid.Add(TestReponseGrid, 0, 1);
-                MainSpeechTestGrid.SetColumnSpan(TestReponseGrid, 2);
-                MainSpeechTestGrid.SetRowSpan(TestReponseGrid, 1);
-
+                Place(TestResultGrid, 0, 0, 2, 1);
+                Place(TestReponseGrid, 0, 1, 2, 1);
                 break;
             case LayoutConfiguration.Settings_Result_Response:
-
-                MainSpeechTestGrid.Add(TestSettingsGrid, 0, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestSettingsGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestSettingsGrid, 2);
-
-                MainSpeechTestGrid.Add(TestResultGrid, 1, 0);
-                MainSpeechTestGrid.SetColumnSpan(TestResultGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestResultGrid, 1);
-
-                MainSpeechTestGrid.Add(TestReponseGrid, 1, 1);
-                MainSpeechTestGrid.SetColumnSpan(TestReponseGrid, 1);
-                MainSpeechTestGrid.SetRowSpan(TestReponseGrid, 1);
-
-                break;
-
-
-            default:
+                Place(TestResultGrid, 1, 0, 1, 1);
+                Place(TestReponseGrid, 1, 1, 1, 1);
                 break;
         }
 
@@ -552,15 +519,13 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     private void CloseExtraWindows()
     {
-        // Closing all extra windows (such as testresult windows) except this first one
-        var windows = Application.Current.Windows.ToList();
-        foreach (Window window in windows)
-        {
-            if (window != this.Window)
-            {
-                Application.Current.CloseWindow(window);
-            }
-        }
+        // A detached view has no Window. Never close the app's main window
+        // or windows created by other features.
+        var results = CurrentExternalTestResultWindow;
+        CurrentExternalTestResultWindow = null;
+        if (results is not null && results != Window && Application.Current is { } app &&
+            app.Windows.Contains(results))
+            app.CloseWindow(results);
     }
 
     private void NewTest()
@@ -585,21 +550,6 @@ public partial class SpeechTestView : ContentView, IDrawable
             CurrentTestResultsView = null;
         }
 
-        //// Closing any previous external test-results window
-        //if (CurrentExternalTestResultWindow != null)
-        //{
-        //    try
-        //    {
-        //        Application.Current.CloseWindow(CurrentExternalTestResultWindow);
-        //    }
-        //    catch (Exception)
-        //    {
-        //        // Ignores any error here for now
-        //    }
-        //}
-
-
-        // Closing all extra windows (such as testresult windows) except this first one
         CloseExtraWindows();
 
         // Setting layout
@@ -630,42 +580,77 @@ public partial class SpeechTestView : ContentView, IDrawable
     }
 
 
+    private int selectionVersion;
+
+    internal static void TraceSelection(string message)
+    {
+#if ANDROID
+        Android.Util.Log.Info("STF.Selection", message);
+#else
+        System.Diagnostics.Debug.WriteLine(message);
+#endif
+    }
+
     void OnSpeechTestPickerSelectedItemChanged(object sender, EventArgs e)
     {
-
-        if (CurrentSpeechTest != null)
+        int version = ++selectionVersion;
+        if (SpeechTestPicker.SelectedItem is not string name)
         {
-            // Unsubscribing the event that updates the sound player settings when transducer is changed
-            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
-
-            // Note that if, in the future, different audio formats will exist within the same SpeechMaterial, a SpeechMaterialChanged Event will also have to be implemented.
+            if (CurrentSpeechTest != null)
+                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            return;
         }
 
-        // Closing all extra windows (such as testresult windows) except this first one
-        CloseExtraWindows();
-
-        // Restting HasExternalResultsView 
-        HasExternalResultsView = false;
-
-        // Inactivates tackback
-        InactivateTalkback();
-
-        // Clearing the test-results view
-        TestResultGrid.Children.Clear();
-        if (CurrentTestResultsView != null)
+        StartTestBtn.IsEnabled = false;
+#if ANDROID
+        TraceSelection("Picker selection queued");
+        // Finish the native picker callback before constructing the new controls.
+        Dispatcher.Dispatch(() =>
         {
-            CurrentTestResultsView = null;
-        }
+            if (version == selectionVersion && IsLoaded && Equals(SpeechTestPicker.SelectedItem, name))
+                SelectTest(name);
+        });
+#else
+        SelectTest(name);
+#endif
+    }
 
-        var picker = (Picker)sender;
-        var selectedItem = picker.SelectedItem;
-
-        if (selectedItem != null)
+    private void SelectTest(string name)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        TraceSelection($"Starting {name}");
+        try
         {
+            if (CurrentSpeechTest != null)
+            {
+                // Unsubscribing the event that updates the sound player settings when transducer is changed
+                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
 
-            bool success = true;
+                // Note that if, in the future, different audio formats will exist within the same SpeechMaterial, a SpeechMaterialChanged Event will also have to be implemented.
+            }
 
-            selectedSpeechTestName = (string)selectedItem;
+            CloseExtraWindows();
+
+            // Restting HasExternalResultsView
+            HasExternalResultsView = false;
+
+            // Inactivates tackback
+            InactivateTalkback();
+
+            // Clearing the test-results view
+            TestResultGrid.Children.Clear();
+            if (CurrentTestResultsView != null)
+            {
+                CurrentTestResultsView = null;
+            }
+
+            if (name != "SSQ12")
+            {
+                SelectedTransducer ??= Globals.StfBase.AvaliableTransducers.FirstOrDefault(t => t.CanPlay)
+                    ?? throw new InvalidOperationException("No configured transducer can play on the connected audio device.");
+            }
+
+            selectedSpeechTestName = name;
 
             switch (selectedSpeechTestName)
             {
@@ -833,6 +818,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                         if (SpeechTestInitiator != null)
                         {
 
+                            TraceSelection("Options and results created");
                             //Auto-picking the selected value in SpeechMaterialPicker
                             if (SpeechTestInitiator.SelectedSpeechMaterialName != "")
                             {
@@ -888,7 +874,10 @@ public partial class SpeechTestView : ContentView, IDrawable
 
                             }
 
-                            // Setting CurrentTestPlayState
+                            TraceSelection("Configuring audio");
+                            if (!UpdateSoundPlayerSettings())
+                                throw new InvalidOperationException("Check the selected transducer and media set.");
+
                             CurrentGuiLayoutState = SpeechTestInitiator.GuiLayoutState;
 
 
@@ -906,7 +895,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                             }
                             TestOptionsGrid.Children.Clear();
                             CurrentGuiLayoutState = GuiLayoutStates.InitialState;
-                            success = false;
+                            return;
                         }
 
                     }
@@ -917,13 +906,32 @@ public partial class SpeechTestView : ContentView, IDrawable
 
                     break;
             }
+            TraceSelection($"Selection completed in {clock.ElapsedMilliseconds} ms");
         }
-
-        // Forcing an update of the sound player settings, as the tranducer may not be manually selected by the user.
-        UpdateSoundPlayerSettings();
-
+        catch (Exception ex)
+        {
+            // Recover at the selection boundary. Do not start a partially configured test.
+#if ANDROID
+            Android.Util.Log.Error("STF.Selection", $"Selection failed after {clock.ElapsedMilliseconds} ms: {ex}");
+#else
+            System.Diagnostics.Debug.WriteLine(ex);
+#endif
+            if (CurrentSpeechTest != null)
+                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            CloseExtraWindows();
+            CurrentSpeechTest = null;
+            CurrentTestOptionsView = null;
+            CurrentTestResultsView = null;
+            TestOptionsGrid.Children.Clear();
+            TestResultGrid.Children.Clear();
+            TestReponseGrid.Children.Clear();
+            CurrentGuiLayoutState = GuiLayoutStates.TestSelection;
+            SpeechTestPicker.SelectedIndex = -1;
+            SpeechMaterialPicker.SelectedIndex = -1;
+            Messager.MsgBox($"Could not open {name}. {ex.GetBaseException().Message}",
+                Messager.MsgBoxStyle.Exclamation, "Speech test setup");
+        }
     }
-
 
     void SpeechMaterial_Picker_SelectedIndexChanged(object sender, EventArgs e)
     {
@@ -997,18 +1005,16 @@ public partial class SpeechTestView : ContentView, IDrawable
             // Getting the selected transducer from the current speech test
             SelectedTransducer = CurrentSpeechTest.Transducer;
 
-            if (SelectedTransducer.CanPlay == true)
+            if (SelectedTransducer?.CanPlay == true)
             {
                 var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
                 var argMixer = SelectedTransducer.Mixer;
                 var mediaSets = CurrentSpeechTest.AvailableMediasets;
-                if (mediaSets.Count > 0)
-                {
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings,
-                        mediaSets[0].WaveFileSampleRate, mediaSets[0].WaveFileBitDepth, mediaSets[0].WaveFileEncoding,
-                        CurrentSpeechTest.SoundOverlapDuration, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
-                    SelectedTransducer.Mixer = argMixer;
-                }
+                if (mediaSets.Count == 0) return false;
+                Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings,
+                    mediaSets[0].WaveFileSampleRate, mediaSets[0].WaveFileBitDepth, mediaSets[0].WaveFileEncoding,
+                    CurrentSpeechTest.SoundOverlapDuration, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
+                SelectedTransducer.Mixer = argMixer;
             }
             else
             {

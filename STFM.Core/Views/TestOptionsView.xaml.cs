@@ -33,11 +33,22 @@ public partial class OptionsViewAll : ContentView
 
 
 
+    private bool initializingOptions = true;
+
     public OptionsViewAll(SpeechTest currentSpeechTest)
     {
-        InitializeComponent();
+        SpeechTestView.TraceSelection("Loading speech material and media sets");
+        if (currentSpeechTest.SpeechMaterial is null || currentSpeechTest.AvailableMediasets.Count == 0)
+            throw new InvalidOperationException($"Check the speech material and media sets for {currentSpeechTest.SpeechMaterialName}.");
 
-        // Assign the custom instance of SpeechTest
+        // The player reads the model immediately after constructing this view.
+        // Set the same first playable transducer the picker previously selected.
+        var initialTransducer = currentSpeechTest.Transducer ?? currentSpeechTest.CurrentlySupportedTransducers.FirstOrDefault()
+            ?? throw new InvalidOperationException("No configured transducer can play on the connected audio device.");
+
+        currentSpeechTest.Transducer = initialTransducer;
+        SpeechTestView.TraceSelection("Binding options");
+        InitializeComponent();
         BindingContext = currentSpeechTest;
 
         CalibrationCheckControl.IsVisible = Globals.StfBase.ShowCalibrationCheck;
@@ -131,12 +142,14 @@ public partial class OptionsViewAll : ContentView
         if (AvailableFixedResponseAlternativeCounts_Picker.Items.Count > 2) { AvailableFixedResponseAlternativeCounts_Picker.SelectedIndex = 2; }
         if (AvailableFixedResponseAlternativeCounts_Picker.Items.Count < 2) { AvailableFixedResponseAlternativeCounts_Picker.IsVisible = false; }
 
-        if (SelectedTransducer_Picker.Items.Count > 0) { SelectedTransducer_Picker.SelectedIndex = 0; }
+        SelectedTransducer_Picker.SelectedItem = initialTransducer;
         if (SelectedTransducer_Picker.Items.Count < 2) { SelectedTransducer_Picker.IsVisible = false; }
 
+        // Bindings can fire before the IR and transducer pickers have their items.
+        // Apply the initial state once, after both pickers are populated.
+        initializingOptions = false;
+        ApplySimulationSelection(currentSpeechTest.SimulatedSoundField);
         SetSoundFieldSimulationVisibility();
-
-        UpdateSoundSourceViewsIsVisible();
 
         UsePhaseAudiometryControl.IsVisible = CurrentSpeechTest.ShowGuiChoice_PhaseAudiometry;
 
@@ -207,12 +220,16 @@ public partial class OptionsViewAll : ContentView
 
     private void UseSimulatedSoundField_Switch_Toggled(object sender, ToggledEventArgs e)
     {
-        SelectedIrSet_Picker.IsVisible = e.Value;
+        if (initializingOptions || BindingContext is not SpeechTest) return;
+        ApplySimulationSelection(e.Value);
+    }
 
-        if (e.Value == true)
+    private void ApplySimulationSelection(bool enabled)
+    {
+        SelectedIrSet_Picker.IsVisible = enabled;
+        if (enabled)
         {
-            // SelectedIrSet_Picker.Items.Count > 0
-            if (CurrentSpeechTest.CurrentlySupportedIrSets.Count > 0)
+            if (SelectedIrSet_Picker.Items.Count > 0)
             {
                 SelectedIrSet_Picker.SelectedIndex = 0;
             }
@@ -254,7 +271,7 @@ public partial class OptionsViewAll : ContentView
 
     private void UpdateSoundSourceLocations()
     {
-
+        if (initializingOptions || BindingContext is not SpeechTest) return;
         UpdateSoundSourceViewsIsVisible();
         UpdateContralteralNoiseIsVisible();
 
