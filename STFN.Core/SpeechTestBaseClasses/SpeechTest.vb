@@ -1837,6 +1837,17 @@ Public MustInherit Class SpeechTest
 
 
 
+    ' Preserve the first-half randomization, limited to starts that fit all copies.
+    ' The final source is at (count - 1) * step, since the first is at offset zero.
+    Protected Shared Function PickMaskerStart(samples As Integer, length As Integer, count As Integer, stepSamples As Integer) As Integer
+        Dim required As Long = CLng(length) + (count - 1L) * stepSamples
+        If length <= 0 OrElse count < 1 OrElse stepSamples < 0 OrElse required > samples Then
+            Throw New IO.InvalidDataException($"Masker requires {required} samples for {count} source(s), found {samples}.")
+        End If
+        Dim firstHalfExclusive = Math.Max(1, CInt(samples / 2 - 1))
+        Return Randomizer.Next(0, Math.Min(firstHalfExclusive, CInt(samples - required + 1)))
+    End Function
+
     ''' <summary>
     ''' This sub mixes targets, maskers, background-non-speech, background-speech and contralateral maskers as assigned in TestOptions sound sources. The mixed sound is stored in the CurrentTestTrial.Sound.
     ''' </summary>
@@ -1915,6 +1926,8 @@ Public MustInherit Class SpeechTest
             'Getting the target sound (i.e. test words)
             Dim TargetSound = CurrentTestTrial.SpeechMaterialComponent.GetSound(MediaSet, 0, 1, , , , , False, False, False, , , False)
 
+            If TargetSound Is Nothing Then Throw New IO.InvalidDataException("Unable to extract the speech stimulus. Check the recording and its annotation.")
+
             'Storing the samplerate
             CurrentSampleRate = TargetSound.WaveFormat.SampleRate
 
@@ -1984,16 +1997,9 @@ Public MustInherit Class SpeechTest
             'Combining maskers with the selected SignalLocations
             Dim Maskers As New List(Of Tuple(Of Audio.Sound, Audio.SoundScene.SoundSourceLocation))
 
-            'Randomizing a start sample in the first half of the masker signal, and then picking different sections of the masker sound, two seconds apart for the different locations.
-            Dim RandomStartReadIndex As Integer = Randomizer.Next(0, (MaskerSound.WaveData.SampleData(1).Length / 2) - 1)
             Dim InterMaskerStepLength As Integer = CurrentSampleRate * 2
             Dim IndendedMaskerLength As Integer = MaximumSoundDuration * CurrentSampleRate - MaskerStartSample
-
-            'Calculating the needed sound length and checks that the masker sound is long enough
-            Dim NeededSoundLength As Integer = RandomStartReadIndex + (MaskerLocations.Count + 1) * InterMaskerStepLength + IndendedMaskerLength + 10
-            If MaskerSound.WaveData.SampleData(1).Length < NeededSoundLength Then
-                Throw New Exception("The masker sound specified is too short for the intended maximum sound duration and " & MaskerLocations.Count & " sound sources!")
-            End If
+            Dim RandomStartReadIndex = PickMaskerStart(MaskerMeasureLength, IndendedMaskerLength, MaskerLocations.Count, InterMaskerStepLength)
 
             'Picking the masker sounds and combining them with their selected locations
             For Index = 0 To MaskerLocations.Count - 1
@@ -2049,15 +2055,8 @@ Public MustInherit Class SpeechTest
             'Setting the ContralateralMaskerStartMeasureSample (i.e. the sample index in the ContralateralMaskerSound, not in the final mix)
             Dim ContralateralMaskerStartMeasureSample As Integer = 0
 
-            'Picking a random section of the ContralateralMaskerSound, starting in the first half
-            Dim RandomStartReadIndex As Integer = Randomizer.Next(0, (FullContralateralMaskerSound.WaveData.SampleData(1).Length / 2) - 1)
             Dim IndendedMaskerLength As Integer = MaximumSoundDuration * CurrentSampleRate - ContralateralMaskerStartSample
-
-            'Calculating the needed sound length and checks that the contralateral masker sound is long enough
-            Dim NeededSoundLength As Integer = RandomStartReadIndex + IndendedMaskerLength + 10
-            If FullContralateralMaskerSound.WaveData.SampleData(1).Length < NeededSoundLength Then
-                Throw New Exception("The contralateral masker sound specified is too short for the intended maximum sound duration!")
-            End If
+            Dim RandomStartReadIndex = PickMaskerStart(FullContralateralMaskerSound.WaveData.SampleData(1).Length, IndendedMaskerLength, 1, 0)
 
             'Gets a copy of the sound section
             Dim ContralateralMaskerSound = DSP.CopySection(FullContralateralMaskerSound, RandomStartReadIndex, IndendedMaskerLength, 1)
@@ -2104,7 +2103,7 @@ Public MustInherit Class SpeechTest
         End If
 
         'Creating the mix by calling CreateSoundScene of the current Mixer
-        CurrentTestTrial.Sound = Transducer.Mixer.CreateSoundScene(ItemList, UseNominalLevels, LevelsAreIn_dBHL, CurrentSoundPropagationType, Transducer.LimiterThreshold, ExportSounds, CurrentTestTrial.Spelling)
+        CurrentTestTrial.Sound = Transducer.Mixer.CreateSoundScene(ItemList, UseNominalLevels, LevelsAreIn_dBHL, CurrentSoundPropagationType, Transducer.LimiterThreshold, ExportSounds, CurrentTestTrial.Spelling, ThrowOnError:=True)
 
         'TODO: Reasonably this method should only store values into the CurrentTestTrial that are derived within this function! Leaving these for now
         CurrentTestTrial.MediaSetName = MediaSet.MediaSetName

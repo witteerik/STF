@@ -298,24 +298,19 @@ Public Class SpeechMaterialComponent
 
     Private Function GetAvailableFiles(ByVal Folder As String) As List(Of String)
 
-        'Getting files in that folder
-        Dim AvailableFiles = IO.Directory.GetFiles(Folder)
-        Dim IncludedFiles As New List(Of String)
+        Dim files = IO.Directory.GetFiles(Folder)
+        ' Keep the original .wav indices when a directory also contains .WAV.
+        Return files.Where(Function(f) f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)).
+            OrderByDescending(Function(f) f.EndsWith(".wav", StringComparison.Ordinal)).ToList()
 
-        Dim AllowedFileExtensions As New List(Of String)
-        AllowedFileExtensions.Add(".wav")
+    End Function
 
-        For Each file In AvailableFiles
-            For Each ext In AllowedFileExtensions
-                If file.EndsWith(ext) Then
-                    IncludedFiles.Add(file)
-                    'Exits the inner loop, as the files is now added
-                    Exit For
-                End If
-            Next
-        Next
-
-        Return IncludedFiles
+    Private Function RequiredWavePath(folder As String, index As Integer, role As String) As String
+        Dim files = GetAvailableFiles(folder)
+        If index < 0 OrElse index >= files.Count Then
+            Throw New IO.InvalidDataException($"Missing {role} WAV recording {index + 1} in {folder}.")
+        End If
+        Return files(index)
 
     End Function
 
@@ -330,7 +325,7 @@ Public Class SpeechMaterialComponent
 
         Dim MaskerPath = GetMaskerPath(MediaSet, Index)
 
-        Return GetSoundFile(MaskerPath)
+        Return GetSoundFile(MaskerPath, ThrowOnError:=True)
 
     End Function
 
@@ -344,7 +339,7 @@ Public Class SpeechMaterialComponent
 
         Dim MaskerPath = GetContralateralMaskerPath(MediaSet, Index)
 
-        Return GetSoundFile(MaskerPath)
+        Return GetSoundFile(MaskerPath, ThrowOnError:=True)
 
     End Function
 
@@ -837,8 +832,11 @@ Public Class SpeechMaterialComponent
         For Each SmcWithSoundFile In SmcsWithSoundFile
 
             Dim SoundPath = SmcWithSoundFile.GetSoundPath(MediaSet, Index)
-            Dim SoundFileObject As Audio.Sound = SmcWithSoundFile.GetSoundFile(SoundPath)
-            Dim CurrentSmaComponent = SoundFileObject.SMA.GetSmaComponentByIndexSeries(SelfIndices, MediaSet.AudioFileLinguisticLevel, SoundChannel)
+            Dim SoundFileObject = SmcWithSoundFile.GetSoundFile(SoundPath, ThrowOnError:=True)
+            Dim CurrentSmaComponent = SoundFileObject.SMA?.GetSmaComponentByIndexSeries(SelfIndices, MediaSet.AudioFileLinguisticLevel, SoundChannel)
+            If CurrentSmaComponent Is Nothing Then
+                Throw New IO.InvalidDataException($"Missing speech annotation for channel {SoundChannel} in {SoundPath}.")
+            End If
             Output.Add(CurrentSmaComponent)
 
             'Stores / updates the file paths from which the SMA was read
@@ -912,7 +910,7 @@ Public Class SpeechMaterialComponent
 
             Dim FullMaskerFolderPath = IO.Path.Combine(CurrentTestRootPath, MediaSet.MaskerParentFolder, SharedMaskersLevelComponent.GetMaskerFolderName())
 
-            Return GetAvailableFiles(FullMaskerFolderPath)(Index)
+            Return RequiredWavePath(FullMaskerFolderPath, Index, "masker")
 
         End If
 
@@ -948,7 +946,7 @@ Public Class SpeechMaterialComponent
 
             Dim FullContralateralMaskerFolderPath = IO.Path.Combine(CurrentTestRootPath, MediaSet.ContralateralMaskerParentFolder, SharedContralateralMaskersLevelComponent.GetContralateralMaskerFolderName())
 
-            Return GetAvailableFiles(FullContralateralMaskerFolderPath)(Index)
+            Return RequiredWavePath(FullContralateralMaskerFolderPath, Index, "contralateral masker")
 
         End If
 
@@ -1009,20 +1007,20 @@ Public Class SpeechMaterialComponent
             Dim CurrentTestRootPath As String = ParentTestSpecification.GetTestRootPath
             Dim FullMediaFolderPath = IO.Path.Combine(CurrentTestRootPath, MediaSet.MediaParentFolder, GetMediaFolderName)
 
-            Return GetAvailableFiles(FullMediaFolderPath)(Index)
+            Return RequiredWavePath(FullMediaFolderPath, Index, "speech")
 
         End If
 
     End Function
 
 
-    Private SoundFileLock As New Object()
+    Private Shared ReadOnly SoundFileLock As New Object()
 
-    Public Function GetSoundFile(ByVal Path As String) As Audio.Sound
+    Public Function GetSoundFile(ByVal Path As String, Optional ByVal ThrowOnError As Boolean = False) As Audio.Sound
 
         Select Case AudioFileLoadMode
             Case MediaFileLoadModes.LoadEveryTime
-                Return Audio.Sound.LoadWaveFile(Path)
+                Return Audio.Sound.LoadWaveFile(Path, ThrowOnError:=ThrowOnError)
 
             Case MediaFileLoadModes.LoadOnFirstUse
 
@@ -1032,9 +1030,10 @@ Public Class SpeechMaterialComponent
                     If SoundLibrary.ContainsKey(Path) Then
                         Return SoundLibrary(Path)
                     Else
-                        Dim NewSound As Audio.Sound = Audio.Sound.LoadWaveFile(Path)
-                        SoundLibrary.Add(Path, NewSound)
-                        Return SoundLibrary(Path)
+                        Dim NewSound As Audio.Sound = Audio.Sound.LoadWaveFile(Path, ThrowOnError:=ThrowOnError)
+                        ' A failed read must be retried after the material is corrected.
+                        If NewSound IsNot Nothing Then SoundLibrary.Add(Path, NewSound)
+                        Return NewSound
                     End If
 
                 End SyncLock
@@ -1047,7 +1046,9 @@ Public Class SpeechMaterialComponent
 
 
     Public Shared Sub ClearAllLoadedSounds()
-        SoundLibrary.Clear()
+        SyncLock SoundFileLock
+            SoundLibrary.Clear()
+        End SyncLock
     End Sub
 
 

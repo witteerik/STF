@@ -43,6 +43,9 @@ Public Class HintSpeechTest
 
         AvailableTestModes = New List(Of TestModes) From {TestModes.AdaptiveNoise}
         AvailableTestProtocols = New List(Of TestProtocol) From {New SrtSwedishHint2018_TestProtocol}
+        ' These single-option pickers are hidden. Do not rely on a UI change event.
+        TestMode = AvailableTestModes(0)
+        TestProtocol = AvailableTestProtocols(0)
 
         MaximumSoundFieldSpeechLocations = 1
         MaximumSoundFieldMaskerLocations = 1
@@ -104,6 +107,15 @@ Public Class HintSpeechTest
 
         If IsInitialized = True Then Return New Tuple(Of Boolean, String)(True, "")
 
+        If TestProtocol Is Nothing Then Return Tuple.Create(False, "HINT requires a test protocol.")
+        If MediaSet Is Nothing Then Return Tuple.Create(False, "Select a media set for HINT.")
+        If TestMode <> TestModes.AdaptiveNoise AndAlso TestMode <> TestModes.AdaptiveSpeech Then
+            Return Tuple.Create(False, "Select a supported adaptive mode for HINT.")
+        End If
+        If SpeechMaterial Is Nothing OrElse Not AvailableTestListsNames.Contains(StartList) Then
+            Return Tuple.Create(False, "Select a valid HINT start list.")
+        End If
+
         If SignalLocations.Count = 0 Then
             Select Case Utils.EnumCollection.Languages.Swedish
                 Case Utils.EnumCollection.Languages.Swedish
@@ -137,7 +149,8 @@ Public Class HintSpeechTest
         'Ensuring that contralateral masking level is always used with contralateral masking
         LockContralateralMaskingLevelToSpeechLevel = ContralateralMasking
 
-        CreatePlannedWordsList()
+        Dim planError = CreatePlannedWordsList()
+        If planError <> "" Then Return Tuple.Create(False, planError)
 
         TestProtocol.InitializeProtocol(New TestProtocol.NextTaskInstruction With {.TestStage = 0, .AdaptiveValue = StartAdaptiveLevel})
 
@@ -147,62 +160,28 @@ Public Class HintSpeechTest
 
     End Function
 
-    Private Function CreatePlannedWordsList() As Boolean
+    Private Function CreatePlannedWordsList() As String
 
-        'Adding MaximumNumberOfTestSentences words, starting from the start list (excluding practise items), and re-using lists if needed 
-        Dim TempAvailableLists As New List(Of SpeechMaterialComponent)
-        Dim AllAvailableLists = SpeechMaterial.GetAllRelativesAtLevel(SpeechMaterialComponent.LinguisticLevels.List, False, False)
-
-        Dim AllLists As New List(Of SpeechMaterialComponent)
-        'Filtering out lists which are or are not pracise lists depending on the selected value in TestOptions
-        For Each List In AllAvailableLists
-            If List.IsPractiseComponent = TestProtocol.IsInPretestMode Then
-                AllLists.Add(List)
-            End If
-        Next
-
-        Dim ListCount As Integer = AllLists.Count
-        Dim TotalSentenceCount As Integer = 0
-        For Each List In AllLists
-            TotalSentenceCount += List.ChildComponents.Count
-        Next
-
-        'Calculating the number of loops around the material that is needed to get TotalSentenceCount sentences, and adding one loop to compensate for not starting the adding of sentences at the first list
-        Dim LoopsNeeded As Integer = Math.Ceiling(TotalSentenceCount / MaximumNumberOfTestSentences) + 1
-        'Adding the number of lists needed 
-        For i = 1 To LoopsNeeded
-            TempAvailableLists.AddRange(AllLists)
-        Next
-        'Determines the index of the start list
-        Dim SelectedStartListIndex As Integer = -1
-        If TestProtocol.IsInPretestMode = False Then
-            '...based on the StartList 
-            For i = 0 To AllLists.Count - 1
-                If AllLists(i).PrimaryStringRepresentation = StartList Then
-                    SelectedStartListIndex = i
-                    Exit For
-                End If
-            Next
-        Else
-            '...randomly from the number of practise lists
-            If AllLists.Count = 0 Then
-                Messager.MsgBox("Unable to add test sentences, probably since the selected speech material has no dedicated practise lists ",, "An error occurred!")
-                Return False
-            End If
-            SelectedStartListIndex = Randomizer.Next(0, AllLists.Count)
+        Dim lists = SpeechMaterial.GetAllRelativesAtLevel(SpeechMaterialComponent.LinguisticLevels.List).
+            Where(Function(item) item.IsPractiseComponent = TestProtocol.IsInPretestMode).ToList()
+        If lists.Count = 0 Then
+            Return If(TestProtocol.IsInPretestMode, "HINT has no practice lists.", "HINT has no test lists.")
         End If
 
-        'Collecting the lists to use, starting with the start list
+        Dim first = If(TestProtocol.IsInPretestMode, Randomizer.Next(0, lists.Count),
+                       lists.FindIndex(Function(item) item.PrimaryStringRepresentation = StartList))
+        If first < 0 Then Return "Select a valid HINT start list."
+        If lists(first).ChildComponents.Count = 0 Then Return "The selected HINT list contains no sentences."
+
+        ' Start at the selected list and cycle in the original order as needed.
+        ' The protocol still determines the number of trials actually presented.
         Dim ListsToUse As New List(Of SpeechMaterialComponent)
-        If SelectedStartListIndex > -1 Then
-            For i = SelectedStartListIndex To TempAvailableLists.Count - 1
-                ListsToUse.Add(TempAvailableLists(i))
-            Next
-        Else
-            'This should not happen unless there are no lists loaded!
-            Messager.MsgBox("Unable to add test sentences, probably since the selected speech material only contains " & TotalSentenceCount & " sentences!",, "An error occurred!")
-            Return False
-        End If
+        Dim count As Integer = 0
+        Do While count < MaximumNumberOfTestSentences
+            Dim nextList = lists((first + ListsToUse.Count) Mod lists.Count)
+            ListsToUse.Add(nextList)
+            count += nextList.ChildComponents.Count
+        Loop
 
         'Adding all planned test sentences, and stopping after MaximumNumberOfTestSentences have been added
         PlannedTestSentencess = New List(Of SpeechMaterialComponent)
@@ -239,13 +218,8 @@ Public Class HintSpeechTest
 
         Next
 
-        'Checking that we really have MaximumNumberOfTestSentences words
-        If MaximumNumberOfTestSentences <> PlannedTestSentencess.Count Then
-            Messager.MsgBox("The wrong number of test items were added. It should have been " & MaximumNumberOfTestSentences & " but instead " & PlannedTestSentencess.Count & " items were added!",, "An error occurred!")
-            Return False
-        End If
-
-        Return True
+        If PlannedTestSentencess.Count <> MaximumNumberOfTestSentences Then Return "Incomplete HINT sentence list."
+        Return ""
 
     End Function
 
@@ -327,7 +301,8 @@ Public Class HintSpeechTest
                 'Clearing observed and planned sentences (since these are based on practise lists), and plan new lists based on the intended start list
                 ObservedTrials.Clear()
                 PlannedTestSentencess.Clear()
-                CreatePlannedWordsList()
+                Dim planError = CreatePlannedWordsList()
+                If planError <> "" Then Throw New IO.InvalidDataException(planError)
 
                 ProtocolReply.Decision = SpeechTestReplies.GotoNextTrial
 

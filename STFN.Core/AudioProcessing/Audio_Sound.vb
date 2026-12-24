@@ -462,8 +462,10 @@ Namespace Audio
         ''' <returns>Returns a new Sound containing the sound data from the input sound file.</returns>
         Public Shared Function LoadWaveFile(ByVal filePath As String,
                                             Optional ByVal StoreSourcePath As Boolean = True,
-                                            Optional ByVal StoreUnchangedState As Boolean = False) As Sound
+                                            Optional ByVal StoreUnchangedState As Boolean = False,
+                                            Optional ByVal ThrowOnError As Boolean = False) As Sound
 
+            Dim reader As BinaryReader = Nothing
             Try
 
                 Dim fileName As String = ""
@@ -474,8 +476,9 @@ Namespace Audio
                 'Creates a variable to hold data chunk size
                 Dim dataSize As UInteger = 0
 
-                Dim fileStreamRead As FileStream = New FileStream(filePath, FileMode.Open)
-                Dim reader As BinaryReader = New BinaryReader(fileStreamRead, Text.Encoding.UTF8)
+                ' Reading a stimulus requires no write permission or exclusive lock.
+                Dim fileStreamRead = File.OpenRead(filePath)
+                reader = New BinaryReader(fileStreamRead, Text.Encoding.UTF8)
 
                 'Starts reading
 
@@ -602,8 +605,6 @@ Namespace Audio
                 Dim SoundDataBuffer(dataSize - 1) As Byte
                 reader.BaseStream.ReadExactly(SoundDataBuffer, 0, dataSize)
 
-                'Closing the files stream
-                fileStreamRead.Close()
 
                 Dim InterleavedSoundArray() As Single
 
@@ -686,9 +687,11 @@ Namespace Audio
 
                 Return sound
 
-            Catch ex As Exception
+            Catch ex As Exception When Not ThrowOnError
                 AudioError(ex.ToString)
                 Return Nothing
+            Finally
+                reader?.Dispose()
             End Try
 
         End Function

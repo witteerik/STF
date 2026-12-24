@@ -188,7 +188,8 @@ Namespace Audio.SoundScene
         ''' <returns></returns>
         Public Function CreateSoundScene(ByRef Input As List(Of SoundSceneItem), ByVal UseNominalLevels As Boolean, ByVal UseRetSPLCorrection As Boolean,
                                          ByVal SoundPropagationType As Utils.SoundPropagationTypes, Optional ByVal LimiterThreshold As Double? = 100,
-                                         Optional ExportSounds As Boolean = False, Optional ExportPrefix As String = "") As Audio.Sound
+                                         Optional ExportSounds As Boolean = False, Optional ExportPrefix As String = "",
+                                         Optional ThrowOnError As Boolean = False) As Audio.Sound
 
             Try
 
@@ -414,7 +415,7 @@ Namespace Audio.SoundScene
                     Case Utils.SoundPropagationTypes.SimulatedSoundField
 
                         'Simulating the speaker locations into stereo headphones
-                        SimulateSoundSourceLocation(Globals.StfBase.DirectionalSimulator.SelectedDirectionalSimulationSetName, SoundSceneItemList)
+                        SimulateSoundSourceLocation(Globals.StfBase.DirectionalSimulator.SelectedDirectionalSimulationSetName, SoundSceneItemList, ThrowOnError)
 
                         'Getting the length of the complete mix (This must be done separately depending on the value of TransducerType, as FIR filterring changes the lengths of the sounds!)
                         OutputSound = GetEmptyOutputSound(SoundSceneItemList, WaveFormat)
@@ -477,7 +478,7 @@ Namespace Audio.SoundScene
 
                 Return OutputSound
 
-            Catch ex As Exception
+            Catch ex As Exception When Not ThrowOnError
                 MsgBox(ex.ToString)
                 Return Nothing
             End Try
@@ -679,7 +680,7 @@ Namespace Audio.SoundScene
         ''' </summary>
         Private MyFftFormat As Audio.Formats.FftFormat = New Formats.FftFormat
 
-        Private Sub SimulateSoundSourceLocation(ByVal ImpulseReponseSetName As String, ByRef SoundSceneItemList As List(Of SoundSceneItem))
+        Private Sub SimulateSoundSourceLocation(ByVal ImpulseReponseSetName As String, ByRef SoundSceneItemList As List(Of SoundSceneItem), ThrowOnError As Boolean)
 
             For Each SoundSceneItem In SoundSceneItemList
 
@@ -729,7 +730,7 @@ Namespace Audio.SoundScene
                     'Replacing the original sound
                     SoundSceneItem.Sound = FilteredSound
 
-                Catch ex As Exception
+                Catch ex As Exception When Not ThrowOnError
                     MsgBox(ex.ToString)
                 End Try
 

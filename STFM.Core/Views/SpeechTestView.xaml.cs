@@ -7,7 +7,6 @@
 using STFM.Pages;
 using STFM.SpecializedViews.SSQ12;
 using STFN.Core;
-using System.Reflection;
 using System.Security.AccessControl;
 using static STFN.Core.ResponseViewEvents;
 
@@ -30,6 +29,8 @@ public partial class SpeechTestView : ContentView, IDrawable
         set
         {
 
+            // Invalidate queued responses on stop, pause and test changes.
+            if (value != currentGuiLayoutState) trialGeneration++;
             currentGuiLayoutState = value;
 
             //Updating GUI controls that depend on this calue
@@ -494,13 +495,13 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     }
 
-    private void StartTestBtn_Clicked(object? sender, EventArgs? e)
+    private async void StartTestBtn_Clicked(object? sender, EventArgs? e)
     {
 
         //IHearProtocolB4SpeechTest_II TempObject = (IHearProtocolB4SpeechTest_II)CurrentSpeechTest;
         //TempObject.TestListCombinations();
 
-        StartTest();
+        await StartTestAsync();
     }
 
     private void PauseTestBtn_Clicked(object? sender, EventArgs? e)
@@ -1112,24 +1113,12 @@ public partial class SpeechTestView : ContentView, IDrawable
                     return true;
 
                 }
-                else
-                {
-                    return false;
-                }
+                throw new InvalidOperationException("No response view is available for this test.");
                                
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-
-                switch (SharedSpeechTestObjects.GuiLanguage)
-                {
-                    case STFN.Core.Utils.EnumCollection.Languages.Swedish:
-                        Messager.MsgBox("Något gick fel när testet skulle skapas! Välj nytt test och se till att alla nödvändiga val är ifyllda.", Messager.MsgBoxStyle.Information, "Något gick fel!");
-                        break;
-                    default:
-                        Messager.MsgBox("Something went wrong when the test was created! Please try again and make sure that all required settings have been made!", Messager.MsgBoxStyle.Information, "Something went wrong!");
-                        break;
-                }
+                ReportTrialError("Creating the response view", ex);
                 return false;
             }
         }
@@ -1181,19 +1170,11 @@ public partial class SpeechTestView : ContentView, IDrawable
 
                 }
 
-                // Removing the speech test
+                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
                 CurrentSpeechTest = null;
-
-                switch (SharedSpeechTestObjects.GuiLanguage)
-                {
-                    case STFN.Core.Utils.EnumCollection.Languages.Swedish:
-                        Messager.MsgBox("Något gick fel när testet skulle skapas! Välj nytt test och se till att alla nödvändiga val är ifyllda.", Messager.MsgBoxStyle.Information, "Något gick fel!");
-                        break;
-                    default:
-                        Messager.MsgBox("Something went wrong when the test was created! Please try again and make sure that all required settings have been made!", Messager.MsgBoxStyle.Information, "Something went wrong!");
-                        break;
-                }
-
+                // HandleTestInitializationResult has already shown the specific reason.
+                if (string.IsNullOrWhiteSpace(testInitializationResponse.Item2))
+                    Messager.MsgBox("Check the required speech test settings.", Messager.MsgBoxStyle.Exclamation);
                 return false;
             }
 
@@ -1245,37 +1226,43 @@ public partial class SpeechTestView : ContentView, IDrawable
     //The following methods should be common between all test types, and thus highly general: Basically, start test, loop over test trials, end test.
     #region Running_test 
 
-    async void StartTest()
+    private int trialGeneration;
+    private int pendingGeneration = -1;
+    private bool startingTest;
+
+    private async Task StartTestAsync()
     {
+        if (startingTest || CurrentGuiLayoutState == GuiLayoutStates.TestIsRunning) return;
 
-        // Directing the call to the main thread if not already on the main thread
-        /// if (MainThread.IsMainThread == false) { MethodBase currentMethod = MethodBase.GetCurrentMethod(); MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, null); }); return; }
-
-        bool TestGuiCreationResult = CreateTestGui();
-        if (TestGuiCreationResult == false)
+        startingTest = true;
+        try
         {
-            FinalizeTest(false);
-            TestOptionsGrid.Children.Clear();
-            CurrentGuiLayoutState = GuiLayoutStates.InitialState;
+            TraceTrial("Starting test");
+            if (!CreateTestGui()) return;
+            if (!await InitiateTesting())
+            {
+                // Initialization failed. There are no trial results to finalize.
+                TestReponseGrid.Children.Clear();
+                TestOptionsGrid.Children.Clear();
+                CurrentGuiLayoutState = GuiLayoutStates.InitialState;
+                return;
+            }
+
+            CurrentGuiLayoutState = GuiLayoutStates.TestIsRunning;
+            TraceTrial("Test initialized");
+        }
+        catch (Exception ex)
+        {
+            ReportTrialError("Initializing the test", ex);
             return;
         }
-
-
-        bool InitializationResult = await InitiateTesting();
-        if (InitializationResult == false)
+        finally
         {
-            FinalizeTest(false);
-            TestOptionsGrid.Children.Clear();
-            CurrentGuiLayoutState = GuiLayoutStates.InitialState;
-            return;
+            startingTest = false;
         }
 
-        CurrentGuiLayoutState = GuiLayoutStates.TestIsRunning;
-
-        // Calling NewSpeechTestInput with e as null
-        // Making the call on a separate a background thread so that the GUI changes doesn't have to wait for the creation of the initial test stimuli 
-        await Task.Run(() => HandleResponseView_ResponseGiven(null, null));
-
+        // A null input requests the first trial (or resumes a paused trial).
+        await AdvanceTrialAsync(null, null);
     }
 
     private void PauseTest()
@@ -1377,56 +1364,54 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     }
 
-    void HandleResponseView_ResponseGiven(object? sender, SpeechTestInputEventArgs? e)
+    private async void HandleResponseView_ResponseGiven(object? sender, SpeechTestInputEventArgs? e)
     {
-        // This method handles the event triggered by a response in the response view, and calls the GetSpeechTestReply method of the CurrentSpeechTest to determine what should happen next.
-        // Calls to this method should always be done from a worker thread! See explanation below!
+        // ResponseView raises this event on a worker. Timers belong to the UI thread.
+        await MainThread.InvokeOnMainThreadAsync(() => AdvanceTrialAsync(sender, e));
+    }
 
-        // Stops all event timers. N.B. This disallows automatic response after the first incoming response
-        // Note that this is allways done twice, both before and after the SleepMilliseconds delay described below.
-        StopAllTrialEventTimers();
+    private async Task AdvanceTrialAsync(object? sender, SpeechTestInputEventArgs? e)
+    {
+        int generation = trialGeneration;
+        var test = CurrentSpeechTest;
+        if (CurrentGuiLayoutState != GuiLayoutStates.TestIsRunning || test is null ||
+            (sender != null && !ReferenceEquals(sender, CurrentResponseView)) ||
+            pendingGeneration == generation) return;
 
-        // Ignores any calls from the resonse GUI if test is not running (i.e. paused or stopped, etc).
-        // Note that this is allways done twice, both before and after the SleepMilliseconds delay described below.
-        if (CurrentGuiLayoutState != GuiLayoutStates.TestIsRunning) { return; }
-
-
-        int SleepMilliseconds = 300; // N.B. The dalay works fine at 10 ms, but if we need to show a GUI response such as flashing the response
-                                     // alternatives in red when no response is given, this delay needs to be longer. Setting it to 300 ms across all tests forces an extra interstimulus interval of 300 ms. 
-                                     // Perhaps this should be set specifically by each test...
-                                     //int SleepMilliseconds = 10;
-                                     // A call to this method should allways be done from a worker thread, in order to allow the GUI to be updated after a response is given.
-                                     // Effectively, the delay places the calls made in this method later in the MainThread Que than the GUI update. (Or at least, that's what I think it does...)
-                                     // However, to avoid problems associated with multiple threads in the application, the call is directed back to the main thread already at this point,
-                                     // after applying a delay to the worker thread of SleepMilliseconds ms, giving the MainThread time to update the GUI. 
-                                     // (If this for som ereason should fail, the GUI will not be immediately updated, but the next trial should be loaded just fine.)
-                                     // If SleepMilliseconds is not enough for the GUI to get updated, its value should be increased.
-                                     // Thus, any calls to this method will cause a SleepMilliseconds ms delay. This is corrected for in the registration of timed events below.
-                                     // The follwoing code block directs the call to the main thread (if not already on the main thread)
-        if (MainThread.IsMainThread == false)
+        pendingGeneration = generation;
+        string stage = "Waiting for response feedback";
+        try
         {
-            Thread.Sleep(SleepMilliseconds);
-            MethodBase currentMethod = MethodBase.GetCurrentMethod();
-            MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, [sender, e]); });
-            //await MainThread.InvokeOnMainThreadAsync(() => { currentMethod.Invoke(this, [sender, e]); });
-            return;
+            var receivedAt = e != null && e.LinguisticResponseTime != default ? e.LinguisticResponseTime : DateTime.Now;
+            StopAllTrialEventTimers();
+            // Retain the original feedback interval without sleeping a worker or
+            // dispatching an unobserved MethodBase.Invoke callback.
+            await Task.Delay(300);
+            if (generation != trialGeneration || !ReferenceEquals(test, CurrentSpeechTest)) return;
+
+            if (e != null && test.CurrentTestTrial != null)
+            {
+                var responseType = test.IsFreeRecall ? TestTrial.TimedTrialEvents.TestAdministratorPressedNextTrial
+                    : TestTrial.TimedTrialEvents.ParticipantResponded;
+                test.CurrentTestTrial.TimedEventsList.Add(Tuple.Create(responseType, receivedAt));
+            }
+
+            stage = e == null ? "Preparing the first or resumed trial" : "Processing the response";
+            TraceTrial(stage);
+            ProcessTrial(sender, e, ref stage);
         }
-
-
-        // Registering timed trial event
-        if (CurrentSpeechTest.CurrentTestTrial != null)
+        catch (Exception ex)
         {
-            if (CurrentSpeechTest.IsFreeRecall == true)
-            {
-                CurrentSpeechTest.CurrentTestTrial.TimedEventsList.Add(new Tuple<TestTrial.TimedTrialEvents, DateTime>(TestTrial.TimedTrialEvents.TestAdministratorPressedNextTrial, DateTime.Now - TimeSpan.FromMilliseconds(SleepMilliseconds)));
-            }
-            else
-            {
-                CurrentSpeechTest.CurrentTestTrial.TimedEventsList.Add(new Tuple<TestTrial.TimedTrialEvents, DateTime>(TestTrial.TimedTrialEvents.ParticipantResponded, DateTime.Now - TimeSpan.FromMilliseconds(SleepMilliseconds)));
-            }
+            ReportTrialError(stage, ex);
         }
+        finally
+        {
+            if (pendingGeneration == generation) pendingGeneration = -1;
+        }
+    }
 
-
+    private void ProcessTrial(object? sender, SpeechTestInputEventArgs? e, ref string stage)
+    {
         var SpeechTestReply = CurrentSpeechTest.GetSpeechTestReply(sender, e);
         switch (SpeechTestReply)
         {
@@ -1439,9 +1424,15 @@ public partial class SpeechTestView : ContentView, IDrawable
 
             case SpeechTest.SpeechTestReplies.GotoNextTrial:
 
-                CurrentSpeechTest.SaveTestTrialResults();
+                // Start/resume carries no new response to save.
+                if (e != null)
+                {
+                    stage = "Saving trial results";
+                    CurrentSpeechTest.SaveTestTrialResults();
+                }
 
-                // Starting the trial
+                stage = "Scheduling the trial";
+                TraceTrial(stage);
                 PresentTrial();
 
                 break;
@@ -1521,6 +1512,7 @@ public partial class SpeechTestView : ContentView, IDrawable
 
         }
 
+        stage = "Updating trial progress";
         // Updating progress (if test is not completed)
         if (SpeechTestReply != SpeechTest.SpeechTestReplies.TestIsCompleted)
         {
@@ -1531,6 +1523,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             }
         }
 
+        stage = "Displaying trial results";
         // Showing results if results view is visible
         if (currentLayoutConfiguration == LayoutConfiguration.Settings_Result |
             currentLayoutConfiguration == LayoutConfiguration.Settings_Result_Response |
@@ -1572,11 +1565,8 @@ public partial class SpeechTestView : ContentView, IDrawable
 
         testTrialEventTimerList = new List<IDispatcherTimer>();
 
-        // Aborts if there is no TrialEventList, to avoid crash
-        if (CurrentSpeechTest.CurrentTestTrial.TrialEventList == null)
-        {
-            return;  
-        }
+        if (CurrentSpeechTest.CurrentTestTrial?.TrialEventList == null)
+            throw new InvalidOperationException("The test did not supply a trial event list.");
 
         foreach (var trialEvent in CurrentSpeechTest.CurrentTestTrial.TrialEventList)
         {
@@ -1610,16 +1600,14 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     }
 
-    void TrialEventTimer_Tick(object sender, EventArgs e)
+    void TrialEventTimer_Tick(object? sender, EventArgs e)
     {
+        if (CurrentGuiLayoutState != GuiLayoutStates.TestIsRunning ||
+            sender is not IDispatcherTimer CurrentTimer || !testTrialEventTimerList.Contains(CurrentTimer)) return;
 
-        // Directing the call to the main thread if not already on the main thread
-        /// if (MainThread.IsMainThread == false) { MethodBase currentMethod = MethodBase.GetCurrentMethod(); MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, [sender, e]); }); return; }
-
-
-        if (sender != null)
+        string stage = "Presenting a trial event";
+        try
         {
-            IDispatcherTimer CurrentTimer = (IDispatcherTimer)sender;
             CurrentTimer.Stop();
 
             // Hiding everything if there was no test, no trial or no TrialEventList
@@ -1664,7 +1652,12 @@ public partial class SpeechTestView : ContentView, IDrawable
                                     DateTime.Now.AddSeconds(CurrentSpeechTest.CurrentTestTrial.LinguisticSoundStimulusStartTime + CurrentSpeechTest.CurrentTestTrial.LinguisticSoundStimulusDuration)));
                             }
 
-                            Globals.StfBase.SoundPlayer.SwapOutputSounds(ref CurrentSpeechTest.CurrentTestTrial.Sound);
+                            if (CurrentSpeechTest.CurrentTestTrial.Sound == null)
+                                throw new InvalidDataException("The test did not produce an audio stimulus.");
+                            stage = "Submitting trial audio";
+                            TraceTrial(stage);
+                            if (!Globals.StfBase.SoundPlayer.SwapOutputSounds(ref CurrentSpeechTest.CurrentTestTrial.Sound))
+                                throw new InvalidOperationException("The audio player did not accept the trial.");
 
                             break;
 
@@ -1773,23 +1766,21 @@ public partial class SpeechTestView : ContentView, IDrawable
                 }
             }
         }
+        catch (Exception ex)
+        {
+            ReportTrialError(stage, ex);
+        }
     }
 
     void StopAllTrialEventTimers()
     {
-
-        // This call is done on whichever thread that calls it, since no GUI object should be updated by this call.
-        // Directing the call to the main thread if not already on the main thread
-        //if (MainThread.IsMainThread == false) { MethodBase currentMethod = MethodBase.GetCurrentMethod(); MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, null); }); return; }
-
-        // Stops all event timers
-        if (testTrialEventTimerList != null)
+        if (testTrialEventTimerList == null) return;
+        foreach (var timer in testTrialEventTimerList)
         {
-            foreach (IDispatcherTimer timer in testTrialEventTimerList)
-            {
-                timer.Stop();
-            }
+            timer.Tick -= TrialEventTimer_Tick;
+            timer.Stop();
         }
+        testTrialEventTimerList.Clear();
     }
 
     void FinalizeTest(bool wasStoppedBeforeFinished)
@@ -1922,10 +1913,71 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     #region Unexpected_errors
 
+    private static void TraceTrial(string message)
+    {
+#if ANDROID
+        Android.Util.Log.Info("STF.Trial", message);
+#else
+        System.Diagnostics.Debug.WriteLine(message);
+#endif
+    }
+
+    private static void LogTrialFailure(string stage, Exception failure)
+    {
+        // Keep file paths, participant IDs and responses out of the system log.
+        // Show the detailed error locally. Preserve each inner stack in logcat.
+        for (Exception? error = failure; error != null; error = error.InnerException)
+        {
+            TraceTrial($"{stage} failed ({error.GetType().FullName})");
+            foreach (var line in (error.StackTrace ?? "").Split('\n'))
+            {
+                int source = line.IndexOf(" in ", StringComparison.Ordinal);
+                if (line.Length != 0) TraceTrial(source < 0 ? line : line[..source]);
+            }
+        }
+    }
+
+    private void ReportTrialError(string stage, Exception failure)
+    {
+        LogTrialFailure(stage, failure);
+        // Do not finalize, score or export a trial that failed to start.
+        void CleanUp(Action action)
+        {
+            try { action(); }
+            catch (Exception ex) { LogTrialFailure("Stopping the failed trial", ex); }
+        }
+        CleanUp(StopAllTrialEventTimers);
+        CleanUp(() => CurrentResponseView?.StopAllTimers());
+        CleanUp(() =>
+        {
+            if (Globals.StfBase.SoundPlayer?.IsPlaying == true)
+                Globals.StfBase.SoundPlayer.FadeOutPlayback();
+        });
+        if (CurrentSpeechTest != null)
+            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+        TestIsInitiated = false;
+        CurrentSpeechTest = null;
+        CleanUp(CloseExtraWindows);
+        CurrentTestResultsView = null;
+        CurrentResponseView = null;
+        CleanUp(() => TestReponseGrid.Children.Clear());
+        CleanUp(() => TestResultGrid.Children.Clear());
+        CleanUp(() => TestOptionsGrid.Children.Clear());
+        CurrentTestOptionsView = null;
+        CurrentGuiLayoutState = GuiLayoutStates.TestSelection;
+        SpeechTestPicker.SelectedIndex = -1;
+        SpeechMaterialPicker.SelectedIndex = -1;
+        var cause = failure.GetBaseException();
+        Messager.MsgBox($"{stage} failed ({cause.GetType().Name}).\n\n{cause.Message}",
+            Messager.MsgBoxStyle.Exclamation, "Speech test stopped");
+    }
+
     private void OnFatalPlayerError()
     {
+        var test = CurrentSpeechTest;
         Dispatcher.Dispatch(() =>
         {
+            if (test == null || !ReferenceEquals(test, CurrentSpeechTest)) return;
             OnFatalPlayerErrorSafe();
         });
     }
