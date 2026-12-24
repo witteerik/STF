@@ -12,6 +12,7 @@ commands assume Android SDK Build Tools 36.0.0 is on PATH.
 
 ```powershell
 dotnet run --project Tests/AndroidPlayback
+dotnet run --project Tests/TalkForward
 dotnet build StfResearchSuite/StfResearchSuite.csproj -f net10.0-android -c Debug
 $apk = "StfResearchSuite/bin/Debug/net10.0-android/com.companyname.ostftabletsuite-Signed.apk"
 aapt2 dump badging $apk | Select-String 'SdkVersion|native-code|uses-permission'
@@ -106,3 +107,37 @@ maximum queue sizes in frames. Regular playback requests at least 50 ms or
 one STF block, whichever is larger. The extra room can increase onset latency.
 Békésy requests one block on a separate track. Android can adjust either
 request for the actual route. No test timing or level constants are changed.
+
+## Talk-forward (TF)
+
+TF sends the clinician's microphone to the selected transducer. Use it before
+or after testing, or while paused. Start and Resume turn it off. Amber indicates
+setup and green indicates that both routes have been verified and data has begun
+flowing. Tap again to stop. Hiding the controls or leaving the page also stops
+the microphone. The legacy player interface still calls this feature Talkback.
+
+In the Android `AudioTrackBased` section, STF matches `InputDevice` and
+`OutputDevice` independently using `ProductName+DeviceType`. If the configured
+microphone is blank or missing, `AllowDefaultInputDevice = True` permits the
+tablet's built-in mic. With the option off, an exact input is required. If the
+configured output is absent, `AllowDefaultOutputDevice = True` permits Android's
+current output, which can be the tablet speaker. A route change during TF stops
+forwarding. Check the hardware before restarting TF.
+
+1. With headphones off the listener, start at −20 dB on the TF slider. Check
+   both earpieces, intelligibility, and a suitable level before use. The slider
+   applies gain to the microphone signal in dB. It does not specify dB SPL.
+2. Run `adb logcat -v time -s STF.TalkForward` and toggle TF several times.
+   Check the actual input and output on the `Ready` line. Test stop, resume,
+   app backgrounding, and unplugging USB. Verify the microphone releases and
+   no speech resumes on its own. Check normal speech-test playback afterwards.
+3. Speak for a minute and check `Stopped` for underruns and dropped frames.
+   TF uses a separate PCM16 path. It requests two short blocks of output
+   buffering and increases the request on repeated underruns. Android can
+   adjust the effective limit. The `BufferSize` used for test playback has
+   no effect on TF.
+4. To measure total delay on the bench, record a brief acoustic tap near the
+   tablet mic and the corresponding headphone output on two synchronized
+   channels. Divide the sample offset between the two onsets by the recording
+   rate. Repeat after a minute to check for drift. Logcat buffer sizes alone
+   cannot measure this delay.

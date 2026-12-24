@@ -7,6 +7,31 @@ namespace STFM;
 
 internal static class AndroidPlaybackChecks
 {
+    // AudioSystemSpecification.txt identifies each endpoint by ProductName+Type.
+    // Search the input and output lists independently, even on a duplex USB device.
+    internal static AudioDeviceInfo? FindDevice(AudioDeviceInfo[] devices, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        return devices.FirstOrDefault(device => device.ProductName is string product &&
+            string.Equals(product + "+" + device.Type, name, StringComparison.Ordinal));
+    }
+
+    internal static AudioDeviceInfo? TalkForwardInput(AudioDeviceInfo[] inputs, string? name, bool allowDefault)
+    {
+        var configured = FindDevice(inputs, name);
+        if (configured != null || !allowDefault) return configured;
+
+        // Android's default may be an unused input jack on the USB interface.
+        return inputs.FirstOrDefault(device => device.Type == AudioDeviceType.BuiltinMic);
+    }
+
+    // A permitted default output still has to become active. Once selected,
+    // its ID can be pinned for the rest of the session, including on hotplug.
+    internal static bool TalkForwardRoutesMatch(AudioDeviceInfo? input, AudioDeviceInfo? output,
+        int requiredInputId, int? requiredOutputId) =>
+        input?.Id == requiredInputId && output != null &&
+        (requiredOutputId == null || output.Id == requiredOutputId);
+
     // A mirrored output can include the tablet speaker. RoutedDevice alone
     // returns only one device, even when Android 16 is playing on several.
     internal static AudioDeviceInfo? GetOutput(AudioTrack track, out bool mirrored)

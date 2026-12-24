@@ -92,20 +92,15 @@
                                 <ColumnDefinition Width="4*" />
                             </Grid.ColumnDefinitions>
 
-                            <Frame x:Name="TalkbackButton" Margin="6" VerticalOptions="Center"
+                            <Frame x:Name="TalkbackButton" Padding="0" Margin="6" VerticalOptions="Center"
                                Grid.Row="0" Grid.RowSpan="2"
                                Grid.Column="0" Grid.ColumnSpan="1"
                                BackgroundColor="Gray" BorderColor="LightGray" CornerRadius="35" HeightRequest="70" WidthRequest="70">
                                 <Frame.GestureRecognizers>
                                     <TapGestureRecognizer Tapped="TapGestureRecognizer_Tapped" NumberOfTapsRequired="1" />
                                 </Frame.GestureRecognizers>
-                                <Label>
-                                    <Label.FormattedText>
-                                        <FormattedString>
-                                            <Span Text="TB, " FontSize="Large" FontAttributes="Bold"/>
-                                        </FormattedString>
-                                    </Label.FormattedText>
-                                </Label>
+                                <Label Text="TF" FontSize="Large" FontAttributes="Bold"
+                                       HorizontalOptions="Center" VerticalOptions="Center" />
                             </Frame>
 
                             <Slider Grid.Row="1" Grid.RowSpan="1"

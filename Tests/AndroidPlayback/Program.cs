@@ -35,7 +35,10 @@ manager.IgnoreWrites = false;
 manager.Maximum = 150;
 Check(EnsureMediaVolume(manager, 80, false) && manager.Level == 120, "Use the device volume range");
 
-var headphones = new AudioDeviceInfo();
+var headphones = new AudioDeviceInfo
+{
+    Id = 42, ProductName = "USB-Audio - AudioQuest DragonFly Black v1.5", Type = AudioDeviceType.UsbHeadset
+};
 var track = new AudioTrack { RoutedDevice = headphones };
 foreach (int api in new[] { 31, 32, 33, 34, 35 })
 {
@@ -48,6 +51,48 @@ track.Outputs = [headphones];
 Check(GetOutput(track, out mirrored) == headphones && !mirrored, "One active output on API 36");
 track.Outputs = [headphones, new AudioDeviceInfo()];
 Check(GetOutput(track, out mirrored) is null && mirrored, "Reject mirroring even when headphones are first");
+
+const string micName = "SM-X230+BuiltinMic";
+const string dacName = "USB-Audio - AudioQuest DragonFly Black v1.5+UsbHeadset";
+var configured = new AndroidAudioTrackPlayerSettings
+{
+    SelectedInputDeviceName = InputFileSupport.GetInputFileValue($"InputDevice = {micName} // Device name + Device type", true),
+    SelectedOutputDeviceName = InputFileSupport.GetInputFileValue($"OutputDevice = {dacName} // TB328FU", true)
+};
+Check(configured.SelectedInputDeviceName == micName && configured.SelectedOutputDeviceName == dacName,
+    "Preserve spaces and plus signs while ignoring trailing device comments");
+Check(configured.ToString().Contains("Selected input device:\n" + micName) &&
+      configured.ToString().Contains("Selected output device:\n" + dacName),
+    "Describe the input and output in the right direction");
+var mic = new AudioDeviceInfo { Id = 7, ProductName = "SM-X230", Type = AudioDeviceType.BuiltinMic };
+var usbInput = new AudioDeviceInfo { Id = 8, ProductName = "USB Mic", Type = AudioDeviceType.UsbDevice };
+var speaker = new AudioDeviceInfo { Id = 9, ProductName = "SM-X230", Type = AudioDeviceType.BuiltinSpeaker };
+AudioDeviceInfo[] inputs = [usbInput, mic];
+AudioDeviceInfo[] outputs = [speaker, headphones];
+Check(FindDevice(outputs, dacName) == headphones && FindDevice(inputs, micName) == mic,
+    "Resolve exact USB output and tablet microphone names independently");
+Check(FindDevice(outputs, micName) is null && FindDevice(inputs, "sm-x230+BuiltinMic") is null,
+    "A different device type or product name cannot satisfy a route");
+Check(FindDevice(inputs, null) is null && FindDevice(outputs, " ") is null, "Blank names have no exact match");
+Check(TalkForwardInput(inputs, "USB Mic+UsbDevice", true) == usbInput, "Explicit USB microphone overrides fallback");
+Check(TalkForwardInput(inputs, micName, false) == mic, "Strict input uses an available configured microphone");
+Check(TalkForwardInput(inputs, "", false) is null && TalkForwardInput(inputs, "missing", false) is null,
+    "Strict input refuses a missing or blank microphone");
+Check(TalkForwardInput(inputs, null, true) == mic && TalkForwardInput(inputs, "missing", true) == mic,
+    "Permitted fallback prefers the tablet microphone over an unused USB jack");
+Check(TalkForwardInput([usbInput], "", true) is null, "No arbitrary input fallback without a built-in microphone");
+Check(TalkForwardRoutesMatch(mic, headphones, mic.Id, headphones.Id), "Verify both active endpoints");
+Check(!TalkForwardRoutesMatch(usbInput, headphones, mic.Id, headphones.Id) &&
+      !TalkForwardRoutesMatch(null, headphones, mic.Id, headphones.Id), "Correct output cannot excuse wrong or absent input");
+Check(!TalkForwardRoutesMatch(mic, speaker, mic.Id, headphones.Id) &&
+      !TalkForwardRoutesMatch(mic, null, mic.Id, headphones.Id), "Correct input cannot excuse wrong or absent output");
+Check(TalkForwardRoutesMatch(mic, speaker, mic.Id, null) && !TalkForwardRoutesMatch(mic, null, mic.Id, null),
+    "Even a permitted default output must have an active route");
+var reconnected = new AudioDeviceInfo { Id = 43, ProductName = headphones.ProductName, Type = headphones.Type };
+Check(TalkForwardRoutesMatch(mic, headphones, mic.Id, null) &&
+      !TalkForwardRoutesMatch(mic, reconnected, mic.Id, headphones.Id),
+    "A pinned default route rejects a reconnected device with the same name and a new ID");
+
 // Use real STF objects and the production Android renderer, with a fake sink.
 AudioSettings settings = new AndroidAudioTrackPlayerSettings { NumberOfOutputChannels = 2 };
 var transducer = new AudioSystemSpecification(AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased, ref settings)
@@ -158,7 +203,13 @@ namespace STFM
 
 namespace Android.Media
 {
-    internal sealed class AudioDeviceInfo { }
+    internal enum AudioDeviceType { BuiltinMic, BuiltinSpeaker, UsbDevice, UsbHeadset }
+    internal sealed class AudioDeviceInfo
+    {
+        public int Id { get; init; }
+        public string? ProductName { get; init; }
+        public AudioDeviceType Type { get; init; }
+    }
     internal enum WriteMode { Blocking }
     internal sealed class AudioTrack
     {

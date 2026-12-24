@@ -97,8 +97,9 @@ namespace STFM
             {
                 if (currentAudioSettings.AllowDefaultInputDevice.Value == true)
                 {
-                    await Messager.MsgBoxAsync("Unable to find the correct sound input device!\nThe following audio input device should be used:\n\n'" + currentAudioSettings.SelectedInputDeviceName + "'\n\nClick OK to use the default audio input device instead!\n\n" +
-                        "IMPORTANT: Sound calibration and/or routing may not be correct!", Messager.MsgBoxStyle.Exclamation, "Warning!", "OK");
+                    if (!string.IsNullOrWhiteSpace(currentAudioSettings.SelectedInputDeviceName))
+                        await Messager.MsgBoxAsync("The configured microphone was not found. Talk-forward will use " +
+                            "the built-in microphone if available.", Messager.MsgBoxStyle.Exclamation, "Talk-forward", "OK");
                 }
                 else
                 {
@@ -167,6 +168,7 @@ namespace STFM
                 Enumerable.Range(1, StreamingOutputChannels).Any(channel => !Mixer.OutputRouting.ContainsKey(channel)))
                 throw new NotSupportedException("Adaptive AudioTrack playback requires contiguous hardware channels starting at channel 1.");
             if (IsStreaming) throw new InvalidOperationException("A streaming source is already active.");
+            StopTalkback();
             if (!IsPlaying || !adaptiveTrack)
             {
                 CurrentFormat = new WaveFormat(SampleRate, 32, source.OutputChannels, "",
@@ -391,7 +393,8 @@ namespace STFM
         volatile bool runAudioCheckLoop = false;
         private volatile bool audioSettingsVerified;
 
-        volatile bool runTalkBackLoop = true;
+        private readonly object talkForwardLock = new();
+        private AndroidTalkForward? talkForward;
 
         [SupportedOSPlatform("Android31.0")]
         public AndroidAudioTrackPlayer(ref AndroidAudioTrackPlayerSettings AudioSettings, ref DuplexMixer Mixer)
@@ -535,8 +538,7 @@ namespace STFM
         public void ChangePlayerSettings(AudioSettings AudioApiSettings, int? SampleRate, int? BitDepth, WaveFormat.WaveFormatEncodings? Encoding, double? OverlapDuration, DuplexMixer Mixer, iSoundPlayer.SoundDirections? SoundDirection, bool ReOpenStream, bool ReStartStream, bool? ClippingIsActivated)
         {
 
-            // Inactivating any active talkback 
-            runTalkBackLoop = false;
+            StopTalkback();
 
             bool WasPlaying = false;
 
@@ -602,6 +604,7 @@ namespace STFM
 
         public void CloseStream()
         {
+            StopTalkback();
             runBufferLoop = false;
             runAudioCheckLoop = false;
             if (audioTrack is AudioTrack track) StopWorkerThreads(track);
@@ -610,6 +613,7 @@ namespace STFM
 
         public void Dispose()
         {
+            StopTalkback();
             runBufferLoop = false;
             runAudioCheckLoop = false;
             if (audioTrack is AudioTrack track)
@@ -838,7 +842,6 @@ namespace STFM
                         !CheckAndSetRequiredMainOutputDevice(manager))
                         return false;
 
-                    CheckTalkBackAudioDevice(manager);
                     return AndroidPlaybackChecks.EnsureMediaVolume(manager, Mixer.HostVolumeOutputLevel, IsStreaming);
                 }
                 catch (Java.Lang.SecurityException ex)
@@ -1164,254 +1167,45 @@ namespace STFM
 
 
 
-        Object TalkbackAudioTrack = null; // This is declared as an Object instead of AudioTrack since it will otherwise register an error in the Visual Studio editor.
-        Object TalkbackAudioRecord = null;
-        int TalkbackBufferSize = 1024;
-
-
-        [SupportedOSPlatform("Android31.0")]
-        public void StartTalkback()
-        {
-
-            int talkbackSampleRate = 48000;
-            if (CurrentFormat != null)
-            {
-                talkbackSampleRate = (int)CurrentFormat.SampleRate;
-            }
-
-            runTalkBackLoop = false;
-
-            // (re-)Initializing audio
-            if (TalkbackAudioTrack != null)
-            {
-                AudioTrack castPreviuosTalkbackAudioTrack = (AudioTrack)TalkbackAudioTrack;
-                castPreviuosTalkbackAudioTrack.Stop();
-                castPreviuosTalkbackAudioTrack.Release();
-                castPreviuosTalkbackAudioTrack.Dispose();
-                TalkbackAudioTrack = null;
-            }
-
-            if (TalkbackAudioRecord != null)
-            {
-                AudioRecord castPreviuosTalkbackAudioRecord = (AudioRecord)TalkbackAudioRecord;
-                castPreviuosTalkbackAudioRecord.Stop();
-                castPreviuosTalkbackAudioRecord.Release();
-                castPreviuosTalkbackAudioRecord.Dispose();
-                TalkbackAudioRecord = null;
-            }
-
-            // Creating an AudioTrack object for talkback
-            var TackbackAudioTrackBuilder = new AudioTrack.Builder();
-
-            TackbackAudioTrackBuilder.SetAudioFormat(new AudioFormat.Builder()
-                .SetEncoding(Android.Media.Encoding.Pcm32bit)
-                .SetSampleRate(talkbackSampleRate)
-                .SetChannelMask(ChannelOut.Mono)
-                .Build());
-
-            TackbackAudioTrackBuilder.SetBufferSizeInBytes(TalkbackBufferSize);
-
-            TackbackAudioTrackBuilder.SetAudioAttributes(new Android.Media.AudioAttributes.Builder()
-                .SetUsage(AudioUsageKind.Media)
-                .SetContentType(AudioContentType.Music)
-                .Build());
-
-            TackbackAudioTrackBuilder.SetPerformanceMode(AudioTrackPerformanceMode.None);
-            TackbackAudioTrackBuilder.SetTransferMode(AudioTrackMode.Stream);
-
-            // Building the audio tracks
-            TalkbackAudioTrack = TackbackAudioTrackBuilder.Build();
-
-            AudioTrack castTalkbackAudioTrack = (AudioTrack)TalkbackAudioTrack;
-
-            castTalkbackAudioTrack.SetStartThresholdInFrames(2);
-
-            // Start the AudioTrack
-            castTalkbackAudioTrack.Play();
-
-            TalkbackAudioRecord = new AudioRecord(AudioSource.Default, talkbackSampleRate, ChannelIn.Mono, Encoding.Pcm32bit, TalkbackBufferSize);
-
-            AudioRecord castTalkbackAudioRecord = (AudioRecord)TalkbackAudioRecord;
-
-            //var mics = castTalkbackAudioRecord.ActiveMicrophones;
-            //castTalkbackAudioRecord.SetPreferredDevice()
-
-            castTalkbackAudioRecord.StartRecording();
-
-            // Starting loop
-            Thread newThread = new Thread(new ThreadStart(TalkbackLoop));
-            newThread.Start();
-
-        }
-
-        private float talkbackGain = 0;
+        // Keep the legacy iSoundPlayer names for compatibility. The only
+        // direction implemented here is clinician microphone -> patient.
+        private volatile float talkbackGain;
         public float TalkbackGain
         {
-            get
-            {
-                return talkbackGain;
-            }
-            set
-            {
-                talkbackGain = value;
-            }
+            get => talkbackGain;
+            set => talkbackGain = value;
         }
 
-        public bool SupportsTalkBack
+        public bool SupportsTalkBack => true;
+
+        public void StartTalkback() => StartTalkForward(error =>
         {
-            get
+            if (error != null) Messager.MsgBox(error, Messager.MsgBoxStyle.Exclamation, "Talk-forward");
+        });
+
+        internal void StartTalkForward(Action<string?> report)
+        {
+            lock (talkForwardLock)
             {
-                return true;
+                if (IsStreaming)
+                    throw new InvalidOperationException("Stop adaptive test playback before using talk-forward.");
+                StopTalkback();
+                if (talkForward != null)
+                    throw new InvalidOperationException("The previous talk-forward session is still stopping.");
+                talkForward = new AndroidTalkForward(AudioSettings, Mixer.OutputRouting.Keys.ToArray(),
+                    () => TalkbackGain, report);
+                talkForward.Start();
             }
-        }
-
-        [SupportedOSPlatform("Android31.0")]
-        private void TalkbackLoop()
-        {
-
-            AudioTrack castTalkbackAudioTrack = (AudioTrack)TalkbackAudioTrack;
-            AudioRecord castTalkbackAudioRecord = (AudioRecord)TalkbackAudioRecord;
-            runTalkBackLoop = true;
-
-            // Checking that we have the right output device
-            CheckTalkBackAudioDevice();
-
-            byte[] talkbackBuffer = new byte[TalkbackBufferSize];
-
-            int bytesEachLoop = TalkbackBufferSize / 10;
-            int loopsPerBuffer = TalkbackBufferSize / bytesEachLoop;
-
-            Android.Media.Audiofx.LoudnessEnhancer loudnessEnhancer = new Android.Media.Audiofx.LoudnessEnhancer(castTalkbackAudioTrack.AudioSessionId);
-            loudnessEnhancer.SetTargetGain((int)(100 * talkbackGain));
-            loudnessEnhancer.SetEnabled(true);
-            castTalkbackAudioTrack.AttachAuxEffect(loudnessEnhancer.Id);
-            castTalkbackAudioTrack.SetAuxEffectSendLevel(1);
-
-            float lastTalkbackGainValue = talkbackGain;
-
-            do
-            {
-                try
-                {
-                    //castTalkbackAudioTrack.SetVolume(talkbackGain);
-
-                    if (lastTalkbackGainValue != talkbackGain)
-                    {
-                        loudnessEnhancer.SetTargetGain((int)(100 * talkbackGain));
-                    }
-
-                    for (int i = 0; i < loopsPerBuffer; i++)
-                    {
-                        int lastBytesRead = castTalkbackAudioRecord.Read(talkbackBuffer, i * bytesEachLoop, bytesEachLoop, 0);
-                        int lastBytesWritten = castTalkbackAudioTrack.Write(talkbackBuffer, i * bytesEachLoop, bytesEachLoop, WriteMode.Blocking);
-                    }
-
-                }
-                catch (Exception)
-                {
-                    runTalkBackLoop = false;
-                }
-            } while (runTalkBackLoop == true);
         }
 
         public void StopTalkback()
         {
-            runTalkBackLoop = false;
-        }
-
-        [SupportedOSPlatform("Android31.0")]
-        bool CheckTalkBackAudioDevice(AudioManager audioManager = null)
-        {
-
-            // Output device
-            AudioTrack castTalkbackAudioTrack = (AudioTrack)TalkbackAudioTrack;
-
-            if (castTalkbackAudioTrack == null)
+            lock (talkForwardLock)
             {
-                // This means that the talkback is not active. Simply returns true.
-                return true;
+                if (talkForward == null) return;
+                if (talkForward.Stop()) talkForward = null;
+                else Android.Util.Log.Warn("STF.TalkForward", "Waiting for Android to release the previous session.");
             }
-
-            // Trying to get the currently selected output device 
-            if (audioManager == null) { audioManager = Android.App.Application.Context.GetSystemService(Context.AudioService) as Android.Media.AudioManager; }
-            var devices = audioManager.GetDevices(GetDevicesTargets.Outputs);
-            AudioDeviceInfo CurrentlySelectedOutputDevice = castTalkbackAudioTrack.RoutedDevice;
-
-            if (CurrentlySelectedOutputDevice != null)
-            {
-                if (AudioSettings.SelectedOutputDeviceName == CurrentlySelectedOutputDevice.ProductName + "+" + CurrentlySelectedOutputDevice.Type.ToString())
-                {
-                    return true;
-                }
-            }
-
-            // Trying to set the intended output device.
-            foreach (var device in devices)
-            {
-                if (device.ProductName != null)
-                {
-                    string ProductName = device.ProductName;
-                    string deviceType = device.Type.ToString();
-                    string evaluationString = ProductName + "+" + deviceType;
-                    if (evaluationString == AudioSettings.SelectedOutputDeviceName)
-                    {
-                        if (castTalkbackAudioTrack.SetPreferredDevice(device) == true)
-                        {
-                            return true;
-                        };
-                    }
-                }
-            }
-
-            if (AudioSettings.AllowDefaultOutputDevice.Value == false)
-            {
-                return false;
-            }
-            //Else, leaves the default device (which should have been selected upon audio track creation
-
-            // Input device
-            AudioRecord castTalkbackAudioRecord = (AudioRecord)TalkbackAudioRecord;
-
-            if (castTalkbackAudioRecord == null)
-            {
-                // This means that the talkback is not active. Simply returns true. (This should not be needed since a null castTalkbackAudioTrack will be caught above)
-                return true;
-            }
-
-            // Trying to get the currently selected output device 
-            var inputDevices = audioManager.GetDevices(GetDevicesTargets.Inputs);
-            AudioDeviceInfo CurrentlySelectedInputDevice = castTalkbackAudioRecord.RoutedDevice;
-
-            if (CurrentlySelectedInputDevice != null)
-            {
-                if (AudioSettings.SelectedInputDeviceName == CurrentlySelectedInputDevice.ProductName + "+" + CurrentlySelectedInputDevice.Type.ToString())
-                {
-                    return true;
-                }
-            }
-
-            // Trying to set the intended input device.
-            foreach (var device in inputDevices)
-            {
-                if (device.ProductName != null)
-                {
-                    if (device.ProductName + "+" + device.Type.ToString() == AudioSettings.SelectedInputDeviceName)
-                    {
-                        if (castTalkbackAudioRecord.SetPreferredDevice(device) == true)
-                        {
-                            return true;
-                        };
-                    }
-                }
-            }
-
-            if (AudioSettings.AllowDefaultInputDevice.Value == false)
-            {
-                return false;
-            }
-            //Else, leaves the default device (which should have been selected upon audio track creation
-
-            return true;
         }
 
         public string GetAvaliableDeviceInfo()

@@ -52,8 +52,8 @@ Namespace Audio
         Public Overrides Function ToString() As String
             Dim OutputString As String = "Selected sound settings:"
 
-            If SelectedOutputDeviceName <> "" Then OutputString &= "Selected input device:" & vbLf & SelectedOutputDeviceName & vbCrLf
-            If SelectedInputDeviceName <> "" Then OutputString &= "Selected output device:" & vbLf & SelectedInputDeviceName & vbCrLf
+            If SelectedOutputDeviceName <> "" Then OutputString &= "Selected output device:" & vbLf & SelectedOutputDeviceName & vbCrLf
+            If SelectedInputDeviceName <> "" Then OutputString &= "Selected input device:" & vbLf & SelectedInputDeviceName & vbCrLf
             OutputString &= "FramesPerBuffer: " & FramesPerBuffer
 
             Return OutputString

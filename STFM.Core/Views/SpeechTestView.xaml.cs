@@ -32,6 +32,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             // Invalidate queued responses on stop, pause and test changes.
             if (value != currentGuiLayoutState) trialGeneration++;
             currentGuiLayoutState = value;
+            TalkbackControl.IsEnabled = value != GuiLayoutStates.TestIsRunning;
 
             //Updating GUI controls that depend on this calue
             // Set IsEnabled values of controls
@@ -349,7 +350,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         switch (SharedSpeechTestObjects.GuiLanguage)
         {
             case STFN.Core.Utils.EnumCollection.Languages.Swedish:
-                TalkbackGainTitle_Span.Text = "Talkback-nivå: ";
+                TalkbackGainTitle_Span.Text = "Tal till patient  ";
                 NewTestBtn.Text = "Nytt test";
                 SpeechTestPicker.Title = "Välj ett test";
                 StartTestBtn.Text = "Start";
@@ -357,7 +358,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                 StopTestBtn.Text = "Avbryt test";
                 break;
             default:
-                TalkbackGainTitle_Span.Text = "Talkback level: ";
+                TalkbackGainTitle_Span.Text = "Talk-forward  ";
                 NewTestBtn.Text = "New test";
                 SpeechTestPicker.Title = "Select a test";
                 StartTestBtn.Text = "Start";
@@ -366,7 +367,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                 break;
         }
 
-        // Setting a default talkback gain 
+        // Setting the default talk-forward gain
         TalkbackGain = 0;
 
         // Views the settings view
@@ -428,6 +429,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         }
 
         TestSettingsGrid.IsVisible = layoutConfiguration is not (LayoutConfiguration.Response or LayoutConfiguration.Response_Result);
+        if (!TestSettingsGrid.IsVisible) InactivateTalkback();
         TestResultGrid.IsVisible = layoutConfiguration is LayoutConfiguration.Settings_Result or
             LayoutConfiguration.Response_Result or LayoutConfiguration.Settings_Result_Response;
         TestReponseGrid.IsVisible = layoutConfiguration is not (LayoutConfiguration.Settings or LayoutConfiguration.Settings_Result);
@@ -535,7 +537,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         // Directing the call to the main thread if not already on the main thread
         /// if (MainThread.IsMainThread == false) { MethodBase currentMethod = MethodBase.GetCurrentMethod(); MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, null); }); return; }
 
-        // Inactivates tackback
+        // Stop talk-forward
         InactivateTalkback();
 
         // Setting TestIsInitiated to false to allow starting a new test
@@ -635,7 +637,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             // Restting HasExternalResultsView
             HasExternalResultsView = false;
 
-            // Inactivates tackback
+            // Stop talk-forward
             InactivateTalkback();
 
             // Clearing the test-results view
@@ -937,7 +939,7 @@ public partial class SpeechTestView : ContentView, IDrawable
     void SpeechMaterial_Picker_SelectedIndexChanged(object sender, EventArgs e)
     {
 
-        // Inactivates tackback
+        // Stop talk-forward
         InactivateTalkback();
 
         var picker = (Picker)sender;
@@ -999,6 +1001,7 @@ public partial class SpeechTestView : ContentView, IDrawable
     private bool UpdateSoundPlayerSettings()
     {
 
+        InactivateTalkback();
         // Updating settings needed for the loaded test 
         if (CurrentSpeechTest != null)
         {
@@ -1143,9 +1146,6 @@ public partial class SpeechTestView : ContentView, IDrawable
         if (CurrentSpeechTest != null)
         {
 
-            // Inactivates tackback
-            InactivateTalkback();
-
             // Inactivating GUI updates of the TestOptions of the selected test. // N.B. As of now, this is never turned on again, which means that the GUI connection will not work properly after the test has been started. 
             // The reason we need to inactivate the GUI connection is that when the GUI is updated asynchronosly, some objects needed for testing may not have been set before they are needed.
             CurrentSpeechTest.SkipGuiUpdates = true;
@@ -1237,6 +1237,8 @@ public partial class SpeechTestView : ContentView, IDrawable
         startingTest = true;
         try
         {
+            // This also runs when resuming an already initialized test.
+            InactivateTalkback();
             TraceTrial("Starting test");
             if (!CreateTestGui()) return;
             if (!await InitiateTesting())
@@ -1984,6 +1986,7 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     private void OnFatalPlayerErrorSafe()
     {
+        InactivateTalkback();
 
         switch (SharedSpeechTestObjects.GuiLanguage)
         {
@@ -2005,7 +2008,7 @@ public partial class SpeechTestView : ContentView, IDrawable
 
     #endregion
 
-    #region Talkback_control
+    #region Talk_forward
 
     private void TalkbackVolumeSlider_ValueChanged(object sender, ValueChangedEventArgs e)
     {
@@ -2020,76 +2023,98 @@ public partial class SpeechTestView : ContentView, IDrawable
         set
         {
             talkbackGain = (float)Math.Round((double)value);
-            TalkbackGainlevel_Span.Text = talkbackGain.ToString();
+            TalkbackGainlevel_Span.Text = $"{talkbackGain:0} dB";
             Globals.StfBase.SoundPlayer.TalkbackGain = talkbackGain;
         }
     }
 
-    bool TalkbackOn = false;
+    private STFN.Core.Audio.SoundPlayers.iSoundPlayer? talkForwardPlayer;
+    private Window? talkForwardWindow;
+    private Page? talkForwardPage;
 
     private void TapGestureRecognizer_Tapped(object sender, TappedEventArgs e)
     {
-        if (Globals.StfBase.SoundPlayer.SupportsTalkBack == true)
-        {
-            if (TalkbackOn == true)
-            {
-                InactivateTalkback();
-            }
-            else
-            {
-                ActivateTalkback();
-            }
-        }
+        if (talkForwardPlayer != null) InactivateTalkback();
+        else if (!startingTest && CurrentGuiLayoutState != GuiLayoutStates.TestIsRunning) ActivateTalkForward();
     }
 
-    void InactivateTalkback()
+    private void LeaveTalkForward(object? sender, EventArgs e) => InactivateTalkback();
+
+    private void InactivateTalkback()
     {
-
-        // Directing the call to the main thread if not already on the main thread
-        /// if (MainThread.IsMainThread == false) { MethodBase currentMethod = MethodBase.GetCurrentMethod(); MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, null); }); return; }
-
+        var player = talkForwardPlayer;
+        if (player == null) return;
+        talkForwardPlayer = null;
+        Unloaded -= LeaveTalkForward;
+        if (talkForwardWindow != null)
+        {
+            talkForwardWindow.Stopped -= LeaveTalkForward;
+            talkForwardWindow.Destroying -= LeaveTalkForward;
+            talkForwardWindow = null;
+        }
+        if (talkForwardPage != null)
+        {
+            talkForwardPage.Disappearing -= LeaveTalkForward;
+            talkForwardPage = null;
+        }
         TalkbackButton.BackgroundColor = Colors.Gray;
         TalkbackButton.BorderColor = Colors.LightGrey;
-
-        // Inactivates tackback
-        if (Globals.StfBase.SoundPlayerIsInitialized())
-        {
-            if (Globals.StfBase.SoundPlayer.SupportsTalkBack == true)
-            {
-                Globals.StfBase.SoundPlayer.StopTalkback();
-            }
-        }
-
-        TalkbackOn = false;
+        player.StopTalkback();
     }
 
-    void ActivateTalkback()
+    private void ActivateTalkForward()
     {
-
-        // Directing the call to the main thread if not already on the main thread
-        /// if (MainThread.IsMainThread == false) { MethodBase currentMethod = MethodBase.GetCurrentMethod(); MainThread.BeginInvokeOnMainThread(() => { currentMethod.Invoke(this, null); }); return; }
-
-        if (Globals.StfBase.SoundPlayerIsInitialized())
+        if (!Globals.StfBase.SoundPlayerIsInitialized()) return;
+        var player = Globals.StfBase.SoundPlayer;
+        if (!player.SupportsTalkBack) return;
+        try
         {
-            if (Globals.StfBase.SoundPlayer.SupportsTalkBack == true)
+            if (!player.IsPlaying && !UpdateSoundPlayerSettings()) return;
+            talkForwardPlayer = player;
+            Unloaded += LeaveTalkForward;
+            talkForwardWindow = Window;
+            if (talkForwardWindow != null)
             {
-                if (Globals.StfBase.SoundPlayer.IsPlaying == false)
+                talkForwardWindow.Stopped += LeaveTalkForward;
+                talkForwardWindow.Destroying += LeaveTalkForward;
+            }
+            for (Element? parent = Parent; parent != null; parent = parent.Parent)
+                if (parent is Page page)
                 {
-                    if (UpdateSoundPlayerSettings() == false)
-                    {
-                        Messager.MsgBox("Unable to start the player! Try selecting a test first.", Messager.MsgBoxStyle.Exclamation, "Sound player failure");
-                        return;
-                    }
+                    talkForwardPage = page;
+                    page.Disappearing += LeaveTalkForward;
+                    break;
                 }
 
-                // Activates tackback
-                Globals.StfBase.SoundPlayer.StartTalkback();
-                TalkbackButton.BackgroundColor = Colors.GreenYellow;
-                TalkbackButton.BorderColor = Colors.YellowGreen;
-
-                TalkbackOn = true;
+            TalkbackButton.BackgroundColor = Colors.Gold;
+            player.TalkbackGain = talkbackGain;
+#if ANDROID
+            if (player is AndroidAudioTrackPlayer android)
+            {
+                android.StartTalkForward(TalkForwardStatus);
+                return;
             }
+#endif
+            player.StartTalkback();
+            TalkForwardStatus(null);
         }
+        catch (Exception ex)
+        {
+            TalkForwardStatus(ex.GetBaseException().Message);
+        }
+    }
+
+    private void TalkForwardStatus(string? error)
+    {
+        if (error != null)
+        {
+            InactivateTalkback();
+            Messager.MsgBox(error, Messager.MsgBoxStyle.Exclamation, "Talk-forward");
+            return;
+        }
+        if (talkForwardPlayer == null) return;
+        TalkbackButton.BackgroundColor = Colors.GreenYellow;
+        TalkbackButton.BorderColor = Colors.YellowGreen;
     }
 
     #endregion
