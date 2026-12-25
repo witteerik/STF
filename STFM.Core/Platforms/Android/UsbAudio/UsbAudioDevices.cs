@@ -26,9 +26,28 @@ internal static class UsbAudioDevices
 
     internal static string AutomaticRoutingSetting()
     {
-        try { return Android.Provider.Settings.Global.GetString(Context.ContentResolver,
+        // Android's Developer options controller stores this per-user setting
+        // in Secure. A Global lookup returns unset even when the switch is on.
+        try { return Android.Provider.Settings.Secure.GetString(Context.ContentResolver,
             "usb_audio_automatic_routing_disabled") ?? "unset"; }
         catch (Exception ex) { return "unreadable: " + ex.Message; }
+    }
+
+    internal static void RequireAutomaticRoutingDisabled()
+    {
+        string value = AutomaticRoutingSetting();
+        if (value == "1") return;
+
+        string observed = "Settings.Secure[usb_audio_automatic_routing_disabled] = " + value;
+        // AOSP treats an absent value as 0. A failed/malformed read is different
+        // from an off switch and must not be reported as a user setting error.
+        string message = value is "0" or "unset"
+            ? "Turn ON Developer options > Disable USB audio routing (Swedish: Inaktivera ljud via USB), " +
+              "then reconnect the DACs and try again. The switch must be ON to disable automatic routing."
+            : "STF could not verify the USB audio-routing option. Check that Developer options > " +
+              "Disable USB audio routing (Inaktivera ljud via USB) is ON, then try again. " +
+              "If it is already on, include the setting-read details below when reporting the problem.";
+        throw new InvalidOperationException(message + "\n\n" + observed);
     }
 
     internal static async Task PrepareAsync(IEnumerable<AndroidUsbAudioPlayerSettings> configurations,

@@ -81,7 +81,11 @@ namespace STFM
                 {
                     if (CloseAppOnAudioFailure)
                     {
-                        Messager.RequestCloseApp();
+                        // The USB initializer has already shown its diagnostic.
+                        // Keep STF uninitialized so the view aborts and the host
+                        // can return to its menu for another attempt.
+                        if (Globals.StfBase.CurrentMediaPlayerType != AudioSystemSpecification.MediaPlayerTypes.AndroidUsb)
+                            Messager.RequestCloseApp();
                         return;
                     }
                     throw new InvalidOperationException("Ljudenheten kunde inte startas. Kontrollera anslutning och ljudkonfiguration och försök igen.");

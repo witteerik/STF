@@ -12,6 +12,9 @@ namespace STFM.Views;
 public partial class SpeechTestCalibrationView : ContentView
 {
 
+    /// <summary>Raised after a USB startup failure; the host can return to its menu.</summary>
+    public event EventHandler? InitializationFailed;
+
     public bool IsStandAlone { get; private set; }
 
     private int SelectedHardwareOutputChannel; // Left channel if used with sound field simulation, otherwise just the output channel
@@ -58,7 +61,16 @@ public partial class SpeechTestCalibrationView : ContentView
     {
 
         await InitializeSTFM();
-        if (!STFM.StfmBase.IsInitialized) return;
+        if (!STFM.StfmBase.IsInitialized)
+        {
+            IsEnabled = false;
+            if (Globals.StfBase.CurrentMediaPlayerType == AudioSystemSpecification.MediaPlayerTypes.AndroidUsb)
+            {
+                // Defer notification until the host has attached this view.
+                Dispatcher.Dispatch(() => InitializationFailed?.Invoke(this, EventArgs.Empty));
+            }
+            return;
+        }
 
         // Adding events
         Transducer_ComboBox.SelectedIndexChanged += Transducer_ComboBox_SelectedIndexChanged;

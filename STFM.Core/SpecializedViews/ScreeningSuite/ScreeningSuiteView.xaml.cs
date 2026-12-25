@@ -15,6 +15,9 @@ namespace STFM.SpecializedViews.ScreeningSuite;
 public partial class ScreeningSuiteView : ContentView
 {
 
+    /// <summary>Raised after a USB startup failure; the host can return to its menu.</summary>
+    public event EventHandler? InitializationFailed;
+
     int TestStage = 0;
     List<String> TestResultSummary = new List<string>();
 
@@ -53,7 +56,16 @@ public partial class ScreeningSuiteView : ContentView
         {
             // Initializing STFM
             await STFM.StfmBase.InitializeSTFM(AudioSystemSpecification.MediaPlayerTypes.Default);
-            if (!STFM.StfmBase.IsInitialized) return;
+            if (!STFM.StfmBase.IsInitialized)
+            {
+                IsEnabled = false;
+                if (Globals.StfBase.CurrentMediaPlayerType == AudioSystemSpecification.MediaPlayerTypes.AndroidUsb)
+                {
+                    // Constructor initialization may finish before the host subscribes.
+                    Dispatcher.Dispatch(() => InitializationFailed?.Invoke(this, EventArgs.Empty));
+                }
+                return;
+            }
 
             // Selecting transducer
             var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;

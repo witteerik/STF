@@ -122,10 +122,29 @@ tablet speaker if a direct USB setup fails.
 
 ## 4. Prepare the tablet
 
-Enable **Developer options > Disable USB audio routing**, and reconnect the
-DACs. The direct USB player checks this setting before opening audio. Close
+Turn **ON** the switch **Developer options > Disable USB audio routing**
+(Swedish: **Inaktivera ljud via USB**), and reconnect the DACs. The switch is
+worded negatively: ON disables Android's automatic routing. The direct USB
+player reads `Settings.Secure[usb_audio_automatic_routing_disabled]` and expects
+`1` before opening audio. An absent value has Android's default meaning of `0`.
+Close
 the probe and any other application that is currently using the USB audio
 interfaces. Grant STF access to each requested USB device.
+
+If the USB player's initialization dialog reports a failure when opening
+speech tests or calibration in `StfResearchSuite`, dismissing that dialog
+returns to the welcome screen instead of closing the app. Correct the reported
+condition and open the page again to retry. An unreadable or unexpected setting
+value is reported separately from an OFF switch, with the namespace and
+observed value included in the error.
+
+To inspect the setting for the current Android user with ADB:
+
+```powershell
+adb shell settings --user current get secure usb_audio_automatic_routing_disabled
+```
+
+The expected value is `1`. This command only reads the setting.
 
 The production player acquires only the required audio interfaces. It does
 not reset the whole USB device or change its USB configuration. It obtains

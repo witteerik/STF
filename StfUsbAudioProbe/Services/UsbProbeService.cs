@@ -385,9 +385,9 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
     {
         try
         {
-            string value = Android.Provider.Settings.Global.GetString(_context.ContentResolver,
+            string value = Android.Provider.Settings.Secure.GetString(_context.ContentResolver,
                 "usb_audio_automatic_routing_disabled") ?? "unset";
-            _report.Add($"Android USB automatic routing disabled: {value}. Setting read only; no settings changed by this app.");
+            _report.Add($"Android USB automatic routing disabled (Settings.Secure): {value}. Setting read only; no settings changed by this app.");
             if (value != "1")
                 _report.Add("Preparation: enable Developer options → Disable USB audio routing, then reconnect the DACs. " +
                     "Automatic Android audio routing can interfere with direct USB applications.");

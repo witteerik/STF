@@ -114,6 +114,7 @@ namespace OstfTabletSuite
                     VerticalOptions = LayoutOptions.Fill,
                     HorizontalOptions = LayoutOptions.Fill
                 };
+                mySpeechTest.InitializationFailed += AudioViewInitializationFailed;
                 Content = mySpeechTest;
             }
 
@@ -142,8 +143,21 @@ namespace OstfTabletSuite
                 HorizontalOptions = LayoutOptions.Fill
             };
 
+            mySpeechTest.InitializationFailed += AudioViewInitializationFailed;
             Content = mySpeechTest;
 
+        }
+
+        private void AudioViewInitializationFailed(object? sender, EventArgs e)
+        {
+            if (sender is STFM.Views.SpeechTestView speech)
+                speech.InitializationFailed -= AudioViewInitializationFailed;
+            else if (sender is STFM.Views.SpeechTestCalibrationView calibration)
+                calibration.InitializationFailed -= AudioViewInitializationFailed;
+
+            // A delayed failure must not replace a newer screen.
+            if (ReferenceEquals(Content, sender))
+                Content = MyWelcomeView;
         }
 
         public async Task DisplayMessage(string title, string message, string cancelButtonText)

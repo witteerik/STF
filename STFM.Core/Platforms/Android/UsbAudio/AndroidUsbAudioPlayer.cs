@@ -72,9 +72,7 @@ public sealed class AndroidUsbAudioPlayer : iSoundPlayer, IStreamingSoundPlayer,
             if (transducers.Count == 0) throw new InvalidOperationException("No transducer is defined in AudioSystemSpecification.txt.");
             var configurations = transducers.Select(t => t.ParentAudioApiSettings as AndroidUsbAudioPlayerSettings
                 ?? throw new InvalidOperationException("The selected transducer does not use AndroidUsb settings.")).Distinct().ToArray();
-            if (UsbAudioDevices.AutomaticRoutingSetting() != "1")
-                throw new InvalidOperationException("Enable Developer options > Disable USB audio routing, then reconnect the DACs and initialize STF again. " +
-                    "Direct USB owns the audio interfaces independently of Android media routing.");
+            UsbAudioDevices.RequireAutomaticRoutingDisabled();
             await UsbAudioDevices.PrepareAsync(configurations);
             foreach (var transducer in transducers) transducer.SetupMixer();
             if (Globals.StfBase.SoundPlayer == null)
@@ -123,7 +121,7 @@ public sealed class AndroidUsbAudioPlayer : iSoundPlayer, IStreamingSoundPlayer,
         application?.RegisterActivityLifecycleCallbacks(activityCallbacks);
         Log($"Native={nativeVersion}; Android={Android.OS.Build.VERSION.Release}; " +
             $"SDK={(int)Android.OS.Build.VERSION.SdkInt}; model={Android.OS.Build.Manufacturer} {Android.OS.Build.Model}; " +
-            $"usb_audio_automatic_routing_disabled={UsbAudioDevices.AutomaticRoutingSetting()}.");
+            $"Settings.Secure[usb_audio_automatic_routing_disabled]={UsbAudioDevices.AutomaticRoutingSetting()}.");
         Log(settings.ToString());
         Log(UsbAudioDevices.DescribeKnown());
     }
@@ -376,8 +374,7 @@ public sealed class AndroidUsbAudioPlayer : iSoundPlayer, IStreamingSoundPlayer,
     {
         if (active != null) StopLocked();
         if (!foreground) throw new InvalidOperationException("Return STF to the foreground before opening direct USB audio.");
-        if (UsbAudioDevices.AutomaticRoutingSetting() != "1")
-            throw new InvalidOperationException("Enable Developer options > Disable USB audio routing and reconnect the DACs before direct USB playback.");
+        UsbAudioDevices.RequireAutomaticRoutingDisabled();
         settings.Validate();
         ValidateMixer();
         int rate = microphone?.Rate ?? sampleRate;
