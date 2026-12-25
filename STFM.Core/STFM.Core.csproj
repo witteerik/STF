@@ -32,4 +32,8 @@
 		<ProjectReference Include="..\STFN.Core\STFN.Core.vbproj" />
 	</ItemGroup>
 
+	<!-- Direct USB is optional. Build its native library from the included source. -->
+	<Import Project="Platforms/Android/UsbAudio/UsbAudio.targets"
+		Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'" />
+
 </Project>

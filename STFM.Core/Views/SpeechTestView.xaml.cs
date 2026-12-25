@@ -2110,6 +2110,11 @@ public partial class SpeechTestView : ContentView, IDrawable
                 android.StartTalkForward(TalkForwardStatus);
                 return;
             }
+            if (player is AndroidUsbAudioPlayer usb)
+            {
+                usb.StartTalkForward(TalkForwardStatus);
+                return;
+            }
 #endif
             player.StartTalkback();
             TalkForwardStatus(null);

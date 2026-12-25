@@ -24,6 +24,13 @@ Public Class StfBase
 
     Public CurrentMediaPlayerType As AudioSystemSpecification.MediaPlayerTypes
 
+    ''' <summary>
+    ''' Android backend selected when an application requests MediaPlayerTypes.Default.
+    ''' Change this initializer to AndroidUsb to enable the direct USB backend,
+    ''' or set the property before InitializeSTF. Existing installations retain AudioTrack.
+    ''' </summary>
+    Public Property DefaultAndroidMediaPlayerType As AudioSystemSpecification.MediaPlayerTypes = AudioSystemSpecification.MediaPlayerTypes.AndroidUsb
+
     'Optimization libraries
     Public Property UseOptimizationLibraries As Boolean = False ' This can be used to determine if C++ libraries should be called, such as the libostfdsp, instead of calling equivalent OSTF functions implemented in the managed (.NET) code.
 
@@ -140,8 +147,11 @@ Public Class StfBase
                             'Selects Port Audio based sound player as media player MediaPlayerType
                             CurrentMediaPlayerType = AudioSystemSpecification.MediaPlayerTypes.PaBased
                         Case Platforms.Android
-                            'Selects MAUI community toolkit media element as media player MediaPlayerType
-                            CurrentMediaPlayerType = AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased
+                            If DefaultAndroidMediaPlayerType <> AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased AndAlso
+                               DefaultAndroidMediaPlayerType <> AudioSystemSpecification.MediaPlayerTypes.AndroidUsb Then
+                                Throw New ArgumentException("The default Android player must be AudioTrackBased or AndroidUsb.")
+                            End If
+                            CurrentMediaPlayerType = DefaultAndroidMediaPlayerType
                         Case Platforms.Unknown
                             Throw New Exception("Unable to initialize media player for " & CurrentPlatForm.ToString & " platform MediaPlayerType! The application may not work as intended!")
                         Case Else
@@ -159,7 +169,7 @@ Public Class StfBase
                             Throw New Exception("Unable to initialize media player for " & CurrentPlatForm.ToString & " platform MediaPlayerType! The application may not work as intended!")
                     End Select
 
-                Case AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased
+                Case AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased, AudioSystemSpecification.MediaPlayerTypes.AndroidUsb
 
                     'Checks that the current platform supports the selected MediaPlayerType
                     Select Case CurrentPlatForm
@@ -312,6 +322,12 @@ Public Class StfBase
     ''' <param name="AudioSystemSpecificationFilePath">The file path to the audio systems specifications file (used only for error reporting)</param>
     Public Overridable Sub LoadAudioSystemSpecifications(ByVal InputLines() As String, ByVal AudioSystemSpecificationFilePath As String)
 
+        Dim IsUsbPlayer = Globals.StfBase.CurrentMediaPlayerType = AudioSystemSpecification.MediaPlayerTypes.AndroidUsb
+        'A failed direct-USB profile must not leave the previous channel map usable.
+        If IsUsbPlayer Then
+            _AvaliableTransducers = New List(Of AudioSystemSpecification)
+            ValidateUsbProfileHeaders(InputLines, AudioSystemSpecificationFilePath)
+        End If
 
         'Reads first all lines and sort them into a player-MediaPlayerType specific dictionary
         Dim PlayerTypeDictionary As New SortedList(Of AudioSystemSpecification.MediaPlayerTypes, String())
@@ -332,7 +348,7 @@ Public Class StfBase
                 CurrentSoundPlayerList = New List(Of String)
             ElseIf Line.StartsWith("MediaPlayerType") Then
                 CurrentPlayerType = InputFileSupport.InputFileEnumValueParsing(Line, GetType(AudioSystemSpecification.MediaPlayerTypes), AudioSystemSpecificationFilePath, True)
-            ElseIf Line.Trim = "" Then
+            ElseIf Line.Trim = "" OrElse Line.StartsWith("//", StringComparison.Ordinal) Then
                 'Just ignores empty lines
             Else
                 If CurrentSoundPlayerList IsNot Nothing Then
@@ -425,6 +441,9 @@ Public Class StfBase
                     DirectCast(AudioSettings, AndroidAudioTrackPlayerSettings).SelectedInputDeviceName = InputDeviceName
                     AudioSettings.FramesPerBuffer = BufferSize
 
+                ElseIf IsUsbPlayer Then
+                    AudioSettings = AndroidUsbAudioPlayerSettings.ParseHeader(MediaPlayerInputLines, AudioSystemSpecificationFilePath)
+
                 Else
                     Throw New NotImplementedException("Unknown media player MediaPlayerType specified in the file " & AudioSystemSpecificationFilePath)
                 End If
@@ -437,12 +456,14 @@ Public Class StfBase
                 LinesRead = Math.Max(0, LinesRead - 1)
 
                 Dim CurrentTransducer As AudioSystemSpecification = Nothing
+                Dim UsbTransducerFields As HashSet(Of String) = Nothing
                 For i = LinesRead To MediaPlayerInputLines.Length - 1
                     Dim Line As String = MediaPlayerInputLines(i).Trim
 
                     'Skips empty and outcommented lines
                     If Line = "" Then Continue For
                     If Line.StartsWith("//") Then Continue For
+                    If IsUsbPlayer Then ValidateUsbTransducerField(Line, UsbTransducerFields)
 
                     If Line.StartsWith("<New transducer>") Then
                         If CurrentTransducer Is Nothing Then
@@ -462,7 +483,13 @@ Public Class StfBase
                     If Line.StartsWith("LoudspeakerDistances") Then CurrentTransducer.LoudspeakerDistances = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("HardwareOutputChannels") Then CurrentTransducer.HardwareOutputChannels = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("CalibrationGain") Then CurrentTransducer.CalibrationGain = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("HostVolumeOutputLevel") Then CurrentTransducer.HostVolumeOutputLevel = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("HostVolumeOutputLevel") Then
+                        Dim volume = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
+                        If IsUsbPlayer AndAlso (Not volume.HasValue OrElse volume.Value <> 100) Then
+                            Throw New FormatException("AndroidUsb accepts HostVolumeOutputLevel only as 100, or omitted. Set the verified DAC gain with UsbHardwareVolumeDb; Android media-volume percentages do not apply.")
+                        End If
+                        CurrentTransducer.HostVolumeOutputLevel = volume
+                    End If
                     If Line.StartsWith("PtaCalibrationGainFrequencies") Then CurrentTransducer.PtaCalibrationGainFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("PtaCalibrationGainValues") Then CurrentTransducer.PtaCalibrationGainValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
                     If Line.StartsWith("PtaRetSplFrequencies") Then CurrentTransducer.PtaRetSplFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
@@ -477,9 +504,11 @@ Public Class StfBase
                 If CurrentTransducer IsNot Nothing Then _AvaliableTransducers.Add(CurrentTransducer)
 
                 'Adding a default transducer if none were sucessfully read
+                If IsUsbPlayer AndAlso _AvaliableTransducers.Count = 0 Then Throw New FormatException("The AndroidUsb profile must define at least one <New transducer> section.")
                 If _AvaliableTransducers.Count = 0 Then _AvaliableTransducers.Add(New AudioSystemSpecification(Globals.StfBase.CurrentMediaPlayerType, AudioSettings))
 
                 For Each Transducer In _AvaliableTransducers
+                    If IsUsbPlayer Then ValidateUsbTransducer(DirectCast(AudioSettings, AndroidUsbAudioPlayerSettings), Transducer)
                     Transducer.SetupMixer()
                 Next
 
@@ -501,6 +530,8 @@ Public Class StfBase
                             Next
                         Else
 
+                            If IsUsbPlayer Then Throw New FormatException("The PTA calibration frequency and gain counts differ for USB transducer '" & Transducer.Name & "'.")
+
                             MsgBox("The number of specified PTA calibration gain values and frequencies do not match for the audio transducer '" & Transducer.Name & "'" & vbCrLf & vbCrLf &
                                    "Press OK to closing the application! (These calibration values are set in the audio system specifications file: " & AudioSystemSpecificationFilePath, MsgBoxStyle.Exclamation, "Warning - error in PTA calibration values!")
                             Messager.RequestCloseApp()
@@ -517,15 +548,97 @@ Public Class StfBase
                 Exit For
 
             Catch ex As Exception
+                If IsUsbPlayer Then
+                    _AvaliableTransducers = New List(Of AudioSystemSpecification)
+                    Throw New FormatException("Unable to load the AndroidUsb profile from " & AudioSystemSpecificationFilePath & ": " & ex.Message, ex)
+                End If
                 MsgBox("An error occurred trying to parse the file: " & AudioSystemSpecificationFilePath & vbCrLf & " The application may not work as intended!")
             End Try
 
         Next
 
         If PlayerWasLoaded = False Then
+            If IsUsbPlayer Then Throw New FormatException("No MediaPlayerType = AndroidUsb profile was found in " & AudioSystemSpecificationFilePath & ". No other player or output will be substituted.")
             MsgBox("Unable to load any media player with the MediaPlayerType " & Globals.StfBase.CurrentMediaPlayerType.ToString & vbCrLf & " The application may not work as intended!")
         End If
 
+    End Sub
+
+    Private Shared Sub ValidateUsbProfileHeaders(lines As IEnumerable(Of String), sourceDescription As String)
+        If lines Is Nothing Then Throw New ArgumentNullException(NameOf(lines))
+        Dim haveSection As Boolean = False
+        Dim haveType As Boolean = False
+        For Each sourceLine In lines
+            Dim line = If(sourceLine, "").Split(New String() {"//"}, StringSplitOptions.None)(0).Trim()
+            If line = "" Then Continue For
+            If line.StartsWith("<New media player>", StringComparison.Ordinal) Then
+                If line <> "<New media player>" OrElse (haveSection AndAlso Not haveType) Then
+                    Throw New FormatException("Every <New media player> section requires exactly one MediaPlayerType header in " & sourceDescription & ".")
+                End If
+                haveSection = True
+                haveType = False
+            ElseIf line.StartsWith("MediaPlayerType", StringComparison.Ordinal) Then
+                Dim separator = line.IndexOf("="c)
+                If Not haveSection OrElse haveType OrElse separator < 0 OrElse line.Substring(0, separator).Trim() <> "MediaPlayerType" OrElse line.Substring(separator + 1).Trim() = "" Then
+                    Throw New FormatException("Invalid or repeated MediaPlayerType header in " & sourceDescription & ".")
+                End If
+                haveType = True
+            ElseIf Not haveSection OrElse Not haveType Then
+                Throw New FormatException("Settings must follow <New media player> and MediaPlayerType headers in " & sourceDescription & ".")
+            End If
+        Next
+        If haveSection AndAlso Not haveType Then Throw New FormatException("A media-player section has no MediaPlayerType in " & sourceDescription & ".")
+    End Sub
+
+    Private Shared Sub ValidateUsbTransducerField(sourceLine As String, ByRef fields As HashSet(Of String))
+        Dim line = sourceLine.Split(New String() {"//"}, StringSplitOptions.None)(0).Trim()
+        If line = "<New transducer>" Then
+            fields = New HashSet(Of String)(StringComparer.Ordinal)
+            Return
+        End If
+        Dim separator = line.IndexOf("="c)
+        If fields Is Nothing OrElse separator <= 0 Then Throw New FormatException("USB transducer fields must follow a <New transducer> header.")
+        Dim key = line.Substring(0, separator).Trim()
+        Dim value = line.Substring(separator + 1).Trim()
+        Dim isList As Boolean = False
+        Select Case key
+            Case "LoudspeakerAzimuths", "LoudspeakerElevations", "LoudspeakerDistances", "HardwareOutputChannels", "CalibrationGain",
+                 "PtaCalibrationGainFrequencies", "PtaCalibrationGainValues", "PtaRetSplFrequencies", "PtaRetSplValues"
+                isList = True
+            Case "Name", "HostVolumeOutputLevel", "PtaRetSplReference", "RETSPL_Speech", "LimiterThreshold"
+            Case Else
+                Throw New FormatException("Unknown AndroidUsb transducer field '" & key & "'. Check the field spelling; unrecognized routing or calibration fields cannot be ignored.")
+        End Select
+        If Not fields.Add(key) Then Throw New FormatException("AndroidUsb transducer field '" & key & "' is repeated.")
+        If value = "" AndAlso key <> "PtaRetSplReference" Then Throw New FormatException("AndroidUsb transducer field '" & key & "' is empty.")
+        If isList AndAlso value.Split(","c).Any(Function(item) String.IsNullOrWhiteSpace(item)) Then
+            Throw New FormatException("AndroidUsb transducer list '" & key & "' contains an empty entry; entries cannot be skipped.")
+        End If
+    End Sub
+
+    Private Shared Sub ValidateUsbTransducer(settings As AndroidUsbAudioPlayerSettings, transducer As AudioSystemSpecification)
+        settings.ValidateHardwareChannels(transducer.HardwareOutputChannels)
+        Dim count = transducer.HardwareOutputChannels.Count
+        If transducer.CalibrationGain Is Nothing OrElse transducer.CalibrationGain.Count <> count OrElse
+           transducer.LoudspeakerAzimuths Is Nothing OrElse transducer.LoudspeakerAzimuths.Count <> count OrElse
+           transducer.LoudspeakerElevations Is Nothing OrElse transducer.LoudspeakerElevations.Count <> count OrElse
+           transducer.LoudspeakerDistances Is Nothing OrElse transducer.LoudspeakerDistances.Count <> count Then
+            Throw New FormatException("USB transducer '" & transducer.Name & "' needs matching counts for HardwareOutputChannels, CalibrationGain and all three loudspeaker-position lists.")
+        End If
+        If transducer.CalibrationGain.Any(Function(value) Not Double.IsFinite(value)) OrElse
+           transducer.LoudspeakerAzimuths.Any(Function(value) Not Double.IsFinite(value)) OrElse
+           transducer.LoudspeakerElevations.Any(Function(value) Not Double.IsFinite(value)) OrElse
+           transducer.LoudspeakerDistances.Any(Function(value) Not Double.IsFinite(value)) Then
+            Throw New FormatException("USB transducer '" & transducer.Name & "' contains a nonfinite calibration or position value.")
+        End If
+        If transducer.HostVolumeOutputLevel.HasValue AndAlso transducer.HostVolumeOutputLevel.Value <> 100 Then
+            Throw New FormatException("AndroidUsb does not use HostVolumeOutputLevel percentages. Omit it or use 100; configure UsbHardwareVolumeDb explicitly.")
+        End If
+        'DuplexMixer retains this legacy field; only UsbHardwareVolumeDb sets DAC gain.
+        transducer.HostVolumeOutputLevel = 100
+        If transducer.LimiterThreshold.HasValue AndAlso Not Double.IsFinite(transducer.LimiterThreshold.Value) Then
+            Throw New FormatException("USB transducer '" & transducer.Name & "' has a nonfinite limiter threshold.")
+        End If
     End Sub
 
     Public Function GetAudioSystemSpecificationFieldsDescriptions() As List(Of String)
@@ -533,15 +646,16 @@ Public Class StfBase
         Dim Output As New List(Of String)
 
         Output.Add("<New media player>, a tag to define a new media player" + vbCrLf)
-        Output.Add("MediaPlayerType, Use PaBased on Windows or AudioTrackBased on Android devices. (PaBased = PortAudio based STF sound player, AudioTrackBased = Android AudioTrack based sound player)" + vbCrLf)
-        Output.Add("ApiName, Only relevant on Windows and is ignored on Android. Values can be MME, Windows WASAPI, ASIO, Windows DirectSound, etc." + vbCrLf)
-        Output.Add("OutputDevices, audio output devices to use if more than one. OutputDevices is only relevant with the MME API on Windows. For Android, use OutputDevice instead" + vbCrLf)
+        Output.Add("MediaPlayerType, Use PaBased on Windows, AudioTrackBased for Android system audio, or AndroidUsb for direct USB DAC outputs on Android 16+. The backend is chosen in StfBase; a text profile does not switch the selected backend." + vbCrLf)
+        Output.Add("ApiName, Only relevant on Windows. Values can be MME, Windows WASAPI, ASIO, Windows DirectSound, etc. Omit this field from AndroidUsb profiles." + vbCrLf)
+        Output.Add("OutputDevices, ordered output devices for Windows MME or AndroidUsb. For AndroidUsb use comma-separated VID:PID selectors, such as 21b4:0083, 21b4:0085. Each entry contributes two hardware channels in list order: 1/2, 3/4, 5/6, etc. Identical DACs need @serial:value or @port:bus-port.chain qualifiers copied from the device listing; ambiguous or missing outputs fail without reordering. AudioTrackBased uses OutputDevice instead." + vbCrLf)
         Output.Add("OutputDevice, the audio output device to use" + vbCrLf)
         Output.Add("InputDevices, audio input devices to use if more than one. InputDevices is only relevant with the MME API on Windows. For Android, use InputDevice instead" + vbCrLf)
         Output.Add("InputDevice, the audio input device to use" + vbCrLf)
-        Output.Add("Please note: On windows output and input devices should be defined using their name (use the 'View devices' button to get the right one). On andorid devices, ouput and input devices should be defined using the [ProductName]+[DeviceType] (e.g. 'USB-Audio - AudioQuest DragonFly Black v1.5+UsbHeadset')" + vbCrLf)
-        Output.Add("BufferSize, the size of the audiobuffer in each package to the sound device. Must be powers of 2. Only relevant on Windows, ignored on android devices." + vbCrLf)
-        Output.Add("AllowDefaultOutputDevice, If True, STF is allowed to select the default audio output device/s. If set to False, STF will close the application if the the intended audio output device/s is not present on the system." + vbCrLf)
+        Output.Add("On Windows use device names from the 'View devices' listing. For AudioTrackBased outputs and Android talk-forward microphones use [ProductName]+[DeviceType] (e.g. 'USB-Audio - AudioQuest DragonFly Black v1.5+UsbHeadset'). AndroidUsb outputs use the VID:PID selectors described above." + vbCrLf)
+        Output.Add("BufferSize, audio frames per software buffer. Windows and AndroidUsb use this value; AndroidUsb accepts powers of two from 64 to 16384. AudioTrackBased retains its platform buffer selection." + vbCrLf)
+        Output.Add("UsbHardwareVolumeDb, required for AndroidUsb: requested DAC hardware gain in dB, for example 0. Each DAC's UAC1 controls must support and read back the requested gain/unmuted state. This is separate from digital CalibrationGain and Android media volume." + vbCrLf)
+        Output.Add("AllowDefaultOutputDevice, If True, the legacy players may select a default output when the configured output is absent. AndroidUsb requires False and never substitutes another DAC, shifts channels or falls back to the tablet speaker." + vbCrLf)
         Output.Add("AllowDefaultInputDevice, If True, STF is allowed to select the default audio input device/s. If set to False, STF will close the application if the the intended audio output device/s is not present on the system." + vbCrLf + vbCrLf)
 
         Output.Add("<New transducer>, a tag to define a new transducer (there can be several transducers under each media player)" + vbCrLf)
@@ -551,7 +665,7 @@ Public Class StfBase
         Output.Add("LoudspeakerDistances, a comma delimited vector indicating the actual physical distance from the loudspeakers to the listener (in meters)" + vbCrLf)
         Output.Add("HardwareOutputChannels, a comma delimited vector with hardware output channels to use (as enumerated by the sound device, often 1,2,3 etc)" + vbCrLf)
         Output.Add("CalibrationGain, a comma delimited vector holding the calibration gain applied to the speaker connected to each of the indicated HardwareOutputChannels during playback (so that a signal of 0 dBFS = 100 dBPSL). Note that values should be comma separated, and dots (.) should be used as decimal mark." + vbCrLf)
-        Output.Add("HostVolumeOutputLevel, The host volume level (for the selected API) in percentages (0-100). If possible, this value will be used to set and maintain the volume of the selected output sound unit during speech tests. Currently only supported on Android devices." + vbCrLf)
+        Output.Add("HostVolumeOutputLevel, Android AudioTrack media volume in percentages (0-100). For AndroidUsb omit this field or use 100; it is not mapped to USB gain. The explicit UsbHardwareVolumeDb value controls the DAC and requires a separately verified calibration profile." + vbCrLf)
         Output.Add("PtaCalibrationGainFrequencies, a comma delimited vector of frequencies (in Hz) for which calibration gain values are given by PtaCalibrationGainValues" + vbCrLf)
         Output.Add("PtaCalibrationGainValues, a comma delimited vector of pure tone calibration values for the specified transducer. These are the values to modify during calibration of pure tone audiometry stimuli. Please note that this calibration depends on the CalibrationGain values for each channel, so that if CalibrationGain is changed, PtaCalibrationGainValues also has to be changed (but not the other way round)" + vbCrLf)
         Output.Add("RETSPL_Speech, the RETSPL value assumed when displaying speech audiometry levels in dB HL." + vbCrLf)

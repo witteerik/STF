@@ -21,6 +21,11 @@ Public Class AudioSystemSpecification
         ''' The default media player MediaPlayerType for the specified platform as defined by STF.
         ''' </summary>
         [Default]
+        ''' <summary>
+        ''' Direct, ordered USB Audio Class outputs on Android 16 or newer.
+        ''' Appended to preserve the existing media-player enum values.
+        ''' </summary>
+        AndroidUsb
     End Enum
 
 
@@ -91,9 +96,9 @@ Public Class AudioSystemSpecification
         Me.MediaPlayerType = MediaPlayerType
 
         Select Case MediaPlayerType
-            Case MediaPlayerTypes.PaBased, MediaPlayerTypes.AudioTrackBased
+            Case MediaPlayerTypes.PaBased, MediaPlayerTypes.AudioTrackBased, MediaPlayerTypes.AndroidUsb
                 If ParentAudioApiSettings Is Nothing Then
-                    Throw New ArgumentException("The argument ParentAudioApiSettings cannot be Nothing when the media player MediaPlayerType is PaBased or AudioTrackBased!")
+                    Throw New ArgumentException("The argument ParentAudioApiSettings cannot be Nothing when creating an audio-system specification!")
                 Else
                     Me.ParentAudioApiSettings = ParentAudioApiSettings
                 End If

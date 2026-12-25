@@ -75,21 +75,18 @@ namespace STFM
                 await CheckAndSetTestResultsRootFolder();
                 Globals.StfBase.InitializeSTF(GetCurrentPlatform(), MediaPlayerType, Globals.StfBase.MediaRootDirectory);
 
-                if (Globals.StfBase.CurrentMediaPlayerType == AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased)
-                {
 #if ANDROID
-                    bool initialized = await AndroidAudioTrackPlayer.InitializeAudioTrackBasedPlayer();
-                    if (!initialized)
+                bool initialized = await InitializeAndroidSoundPlayerAsync();
+                if (!initialized)
+                {
+                    if (CloseAppOnAudioFailure)
                     {
-                        if (CloseAppOnAudioFailure)
-                        {
-                            Messager.RequestCloseApp();
-                            return;
-                        }
-                        throw new InvalidOperationException("Ljudenheten kunde inte startas. Kontrollera anslutning och ljudkonfiguration och försök igen.");
+                        Messager.RequestCloseApp();
+                        return;
                     }
-#endif
+                    throw new InvalidOperationException("Ljudenheten kunde inte startas. Kontrollera anslutning och ljudkonfiguration och försök igen.");
                 }
+#endif
                 IsInitialized = true;
             }
             catch
@@ -102,6 +99,41 @@ namespace STFM
                 initializationLock.Release();
             }
         }
+
+#if ANDROID
+        private static readonly SemaphoreSlim androidPlayerInitializationLock = new(1, 1);
+
+        /// <summary>
+        /// Shared by startup and calibration-profile reload. Direct USB is an
+        /// explicit backend choice; a failed setup never falls back to AudioTrack.
+        /// </summary>
+        public static async Task<bool> InitializeAndroidSoundPlayerAsync(bool recreate = false)
+        {
+            await androidPlayerInitializationLock.WaitAsync();
+            try
+            {
+                if (recreate && Globals.StfBase.SoundPlayer is { } previous)
+                {
+                    // Retain the reference if shutdown times out, so a retry
+                    // can join the original worker before opening a replacement.
+                    await Task.Run(previous.Dispose);
+                    Globals.StfBase.SoundPlayer = null;
+                }
+                return Globals.StfBase.CurrentMediaPlayerType switch
+                {
+                    AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased =>
+                        await AndroidAudioTrackPlayer.InitializeAudioTrackBasedPlayer(),
+                    AudioSystemSpecification.MediaPlayerTypes.AndroidUsb =>
+                        await AndroidUsbAudioPlayer.InitializeAndroidUsbPlayer(),
+                    _ => throw new InvalidOperationException("No Android player is available for the selected media-player type.")
+                };
+            }
+            finally
+            {
+                androidPlayerInitializationLock.Release();
+            }
+        }
+#endif
 
 
         static Platforms GetCurrentPlatform()

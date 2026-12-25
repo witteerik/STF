@@ -55,9 +55,17 @@ public static class ScreeningAudioPreparation
             }
         }
 #if ANDROID
-        string outputDevice = transducer.ParentAudioApiSettings.GetSelectedOutputDeviceName();
-        if (string.IsNullOrWhiteSpace(outputDevice) || !STFM.AndroidAudioTrackPlayer.CheckIfDeviceExists(outputDevice, true))
-            throw new InvalidOperationException($"Den konfigurerade ljudenheten är inte ansluten: {outputDevice}. Anslut den innan testet startas.");
+        if (transducer.ParentAudioApiSettings is STFN.Core.Audio.AndroidUsbAudioPlayerSettings usb)
+        {
+            if (!STFM.AndroidUsbAudioPlayer.CheckIfDevicesExist(usb))
+                throw new InvalidOperationException($"De konfigurerade USB-utgångarna kan inte verifieras: {usb.GetSelectedOutputDeviceName()}. Kontrollera alla DAC-enheter och deras konfigurerade portar innan testet startas.");
+        }
+        else
+        {
+            string outputDevice = transducer.ParentAudioApiSettings.GetSelectedOutputDeviceName();
+            if (string.IsNullOrWhiteSpace(outputDevice) || !STFM.AndroidAudioTrackPlayer.CheckIfDeviceExists(outputDevice, true))
+                throw new InvalidOperationException($"Den konfigurerade ljudenheten är inte ansluten: {outputDevice}. Anslut den innan testet startas.");
+        }
 #endif
     }
 

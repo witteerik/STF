@@ -28,6 +28,7 @@ public partial class SpeechTestCalibrationView : ContentView
     private string NoSimulationString = "No simulation";
 
     private string AudioSystemSpecificationBackup = "";
+    private bool updatingAudioSystem;
 
     bool isContentInitialized = false;
 
@@ -146,8 +147,9 @@ public partial class SpeechTestCalibrationView : ContentView
 
     }
 
-    private void AddCurrentTransducers() {
+    private void AddCurrentTransducers(string? specifications = null) {
 
+        PlaySignal_Button.IsEnabled = false;
         // Adding transducers
         var TempWaveFormat = new STFN.Core.Audio.Formats.WaveFormat(48000, 32, 1, Encoding: STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints);
         Globals.StfBase.SoundPlayer.ChangePlayerSettings(null, (int?)TempWaveFormat.SampleRate, TempWaveFormat.BitDepth, TempWaveFormat.Encoding, null, null, STFN.Core.Audio.SoundPlayers.iSoundPlayer.SoundDirections.PlaybackOnly, false, false);
@@ -170,7 +172,7 @@ public partial class SpeechTestCalibrationView : ContentView
 
         // Also adding the text from AudioSystemSpecifications.txt into
         string AudioSystemSpecificationFilePath = STFN.Core.Utils.GeneralIO.NormalizeCrossPlatformPath(System.IO.Path.Combine(Globals.StfBase.MediaRootDirectory, Globals.StfBase.AudioSystemSettingsFile));
-        string AudioSystemSpecificationText = System.IO.File.ReadAllText(AudioSystemSpecificationFilePath, System.Text.Encoding.UTF8);
+        string AudioSystemSpecificationText = specifications ?? System.IO.File.ReadAllText(AudioSystemSpecificationFilePath, System.Text.Encoding.UTF8);
         AudioSystemSpecificationsEditor.Text = AudioSystemSpecificationText;
 
         // Also storing the original specifications for backup
@@ -243,6 +245,7 @@ public partial class SpeechTestCalibrationView : ContentView
 
         SelectedTransducer = (AudioSystemSpecification)this.Transducer_ComboBox.SelectedItem;
 
+        this.PlaySignal_Button.IsEnabled = false;
         if (SelectedTransducer == null)
         {
             return;
@@ -253,12 +256,25 @@ public partial class SpeechTestCalibrationView : ContentView
             // (At this stage the sound player will be started, if not already done.)
             var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
             var argMixer = SelectedTransducer.Mixer;
-            Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings, OverlapDuration: 0.3d, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
-            SelectedTransducer.Mixer = argMixer;
-            this.PlaySignal_Button.IsEnabled = true;
+            try
+            {
+                Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings, OverlapDuration: 0.3d, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
+                SelectedTransducer.Mixer = argMixer;
+                this.PlaySignal_Button.IsEnabled = true;
+            }
+            catch (Exception ex)
+            {
+                // A failed native open must not leave the previous transducer playable.
+                this.PlaySignal_Button.IsEnabled = false;
+                if (updatingAudioSystem) throw; // The settings transaction restores the old profile/mixer.
+                Messager.MsgBox(ex.GetBaseException().Message, Messager.MsgBoxStyle.Exclamation, "Sound player failure");
+                return;
+            }
         }
         else
         {
+            if (updatingAudioSystem)
+                throw new InvalidOperationException("The selected transducer cannot play with these audio settings.");
             Messager.MsgBox("Unable to start the player using the selected transducer (probably the selected output device doesn't have enough output channels?)!", Messager.MsgBoxStyle.Exclamation, "Sound player failure");
             this.PlaySignal_Button.IsEnabled = false;
         }
@@ -596,31 +612,38 @@ TODO! These instructions have not been updated to the latest version!
 
     }
 
-    private void Show_SoundDevices_Button_Click(object sender, EventArgs e)
+    private async void Show_SoundDevices_Button_Click(object sender, EventArgs e)
     {
-        ShowSoundDevices();
-    }
-
-    private void ShowSoundDevices()
-    {
-
-        //var InstructionsForm = new STFN.InfoForm();
-
-        string AudioSystemSpecificationFilePath = System.IO.Path.Combine(Globals.StfBase.MediaRootDirectory, Globals.StfBase.AudioSystemSettingsFile);
-
-        string SoundDeviceInfoString = Globals.StfBase.SoundPlayer.GetAvaliableDeviceInfo();
-
-//        if (Globals.StfBase.CurrentMediaPlayerType == AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased)
-//        {
-//#if ANDROID
-//            SoundDeviceInfoString = "Currently available sound devices:\n\n" + AndroidAudioTrackPlayer.GetAvaliableDeviceInformation();
-//#endif
-//        }else
-//        {
-//            SoundDeviceInfoString = "Currently available sound devices:\n\n" + STFN.Core.Audio.PortAudioApiSettings.GetAllAvailableDevices();
-//        }
-
-        Messager.MsgBox(SoundDeviceInfoString, Messager.MsgBoxStyle.Information, "Avaliable sound devices", "Close");
+        var button = sender as Button;
+        if (button != null) button.IsEnabled = false;
+        try
+        {
+            string deviceInfo = Globals.StfBase.SoundPlayer?.GetAvaliableDeviceInfo()
+                ?? "The configured sound player has not been initialized.";
+#if ANDROID
+            // Explicit discovery also works while AudioTrack is the selected
+            // backend. No valid USB output list or interface claim is needed.
+            try
+            {
+                deviceInfo += "\n\nDirect USB output selectors:\n" +
+                    await AndroidUsbAudioPlayer.InspectAvailableDevicesAsync();
+            }
+            catch (Exception ex)
+            {
+                deviceInfo += "\n\nDirect USB inspection: " + ex.GetBaseException().Message;
+            }
+#endif
+            if (await Messager.MsgBoxAcceptQuestion(deviceInfo, "Available sound devices", "Copy", "Close"))
+                await Microsoft.Maui.ApplicationModel.DataTransfer.Clipboard.Default.SetTextAsync(deviceInfo);
+        }
+        catch (Exception ex)
+        {
+            await Messager.MsgBoxAsync(ex.GetBaseException().Message, Messager.MsgBoxStyle.Exclamation, "Sound devices");
+        }
+        finally
+        {
+            if (button != null) button.IsEnabled = true;
+        }
     }
 
     //private void CalibrationForm_FormClosing(object sender, System.Windows.Forms.FormClosingEventArgs e)
@@ -666,61 +689,100 @@ TODO! These instructions have not been updated to the latest version!
 
     private async void Update_Button_Clicked(object sender, EventArgs e)
     {
-
+        if (updatingAudioSystem) return;
         if (AudioSystemSpecificationsEditor.Text.Trim() == AudioSystemSpecificationBackup.Trim())
         {
             Messager.MsgBox("No changes were made!");
             return;
         }
 
-        // Updating the audio system specifications file based on the text in the AudioSystemSpecificationsEditor
-        string newAudioSystemSpecifications = AudioSystemSpecificationsEditor.Text;
-
-        // Stopping playback
-        SilenceCalibrationTone();
-
-        // Sleeping the thread to allow time to stop the playback
-        Thread.Sleep(1000);
-
-        // Clearing audio system specifications
-        Globals.StfBase.ClearAudioSpecifications();
-
-
-        string[] audioSystemSpecificationLines = STFN.Core.Utils.StringManipulation.SplitStringByLines(AudioSystemSpecificationsEditor.Text);
-
-        Globals.StfBase.LoadAudioSystemSpecifications(audioSystemSpecificationLines, "Audio System Specifications");
-
-        // If on android (using AudioTrackBased player), StfmBase.InitializeAudioTrackBasedPlayer() must also be called.
-        bool AudioTrackBasedPlayerInitResult = true;
-        if (Globals.StfBase.CurrentMediaPlayerType == AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased)
+        updatingAudioSystem = true;
+        bool previouslyEnabled = IsEnabled;
+        IsEnabled = false;
+        var updateButton = sender as Button;
+        if (updateButton != null) updateButton.IsEnabled = false;
+        string previousSpecifications = AudioSystemSpecificationBackup;
+        try
         {
-#if ANDROID
-            AudioTrackBasedPlayerInitResult = await AndroidAudioTrackPlayer.InitializeAudioTrackBasedPlayer();
-#endif
-        }
+            string newAudioSystemSpecifications = AudioSystemSpecificationsEditor.Text;
+            SilenceCalibrationTone();
+            await Task.Delay(1000);
 
-        // Checking if any transducers are available with the new settings, or else goes back to the previous settings
-        if (Globals.StfBase.AvaliableTransducers.Count == 0 | AudioTrackBasedPlayerInitResult == false)
+            try
+            {
+                await LoadCalibrationAudioSettingsAsync(newAudioSystemSpecifications);
+                // Binding starts the selected transducer and verifies native open,
+                // including hardware gain, before accepting the edited profile.
+                AddCurrentTransducers(newAudioSystemSpecifications);
+
+                // Persist only after the selected backend verifies the new profile.
+                string path = STFN.Core.Utils.GeneralIO.NormalizeCrossPlatformPath(System.IO.Path.Combine(
+                    Globals.StfBase.MediaRootDirectory, Globals.StfBase.AudioSystemSettingsFile));
+                string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    await System.IO.File.WriteAllTextAsync(temporaryPath, newAudioSystemSpecifications, System.Text.Encoding.UTF8);
+                    System.IO.File.Move(temporaryPath, path, overwrite: true);
+                }
+                finally
+                {
+                    // A failed write must leave the existing profile intact.
+                    if (System.IO.File.Exists(temporaryPath))
+                        try { System.IO.File.Delete(temporaryPath); } catch { }
+                }
+                Messager.MsgBox("The audio system specifications file has been updated.", Messager.MsgBoxStyle.Information, "Success!");
+            }
+            catch (Exception ex)
+            {
+                AudioSystemSpecificationsEditor.Text = previousSpecifications;
+                try
+                {
+                    await LoadCalibrationAudioSettingsAsync(previousSpecifications);
+                    AddCurrentTransducers(previousSpecifications);
+                }
+                catch (Exception restoreError)
+                {
+                    SelectedTransducer = null;
+                    Transducer_ComboBox.ItemsSource = null;
+                    SelectedHardWareOutputChannel_ComboBox.ItemsSource = null;
+                    SelectedHardWareOutputChannel_Right_ComboBox.ItemsSource = null;
+                    PlaySignal_Button.IsEnabled = false;
+                    try { Globals.StfBase.SoundPlayer?.CloseStream(); } catch { }
+                    Messager.MsgBox("The modified audio settings were rejected, and the previous settings could not be reinitialized. Playback remains stopped.\n\n" +
+                        ex.GetBaseException().Message + "\n\nPrevious settings: " + restoreError.GetBaseException().Message,
+                        Messager.MsgBoxStyle.Exclamation, "Audio settings");
+                    return;
+                }
+                Messager.MsgBox("The modified audio settings were rejected. The previous settings have been restored.\n\n" +
+                    ex.GetBaseException().Message, Messager.MsgBoxStyle.Exclamation, "Audio settings");
+            }
+        }
+        catch (Exception ex)
         {
-            Messager.MsgBox("No transducers could be loaded with the modified settings. Falling back to the previous settings.");
-            AudioSystemSpecificationsEditor.Text = AudioSystemSpecificationBackup;
-
-            // Clearing audio system specifications
-            Globals.StfBase.ClearAudioSpecifications();
-
+            Messager.MsgBox(ex.GetBaseException().Message, Messager.MsgBoxStyle.Exclamation, "Audio settings");
         }
-        else
+        finally
         {
-            // Modifications were applied successfully. Modifying the actual settings file
-            string AudioSystemSpecificationFilePath = STFN.Core.Utils.GeneralIO.NormalizeCrossPlatformPath(System.IO.Path.Combine(Globals.StfBase.MediaRootDirectory, Globals.StfBase.AudioSystemSettingsFile));
-            System.IO.File.WriteAllText(AudioSystemSpecificationFilePath, newAudioSystemSpecifications, System.Text.Encoding.UTF8);
-
-            Messager.MsgBox("The audio system specifications file has been updated.", Messager.MsgBoxStyle.Information, "Success!");
-
+            updatingAudioSystem = false;
+            IsEnabled = previouslyEnabled;
+            if (updateButton != null) updateButton.IsEnabled = true;
         }
-
-        // Using SetupGUI to reinitiate calibration
-        AddCurrentTransducers();
-
     }
+
+    private static async Task LoadCalibrationAudioSettingsAsync(string specifications)
+    {
+        Globals.StfBase.ClearAudioSpecifications();
+        string[] lines = STFN.Core.Utils.StringManipulation.SplitStringByLines(specifications);
+        Globals.StfBase.LoadAudioSystemSpecifications(lines, "Audio System Specifications");
+        if (Globals.StfBase.AvaliableTransducers.Count == 0)
+            throw new InvalidOperationException("No transducers could be loaded from these settings.");
+#if ANDROID
+        // New settings objects must replace the old player's captured device list.
+        if (!await StfmBase.InitializeAndroidSoundPlayerAsync(recreate: true))
+            throw new InvalidOperationException("The selected Android audio backend could not initialize these settings.");
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
 }

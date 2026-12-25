@@ -1,0 +1,34 @@
+<Project>
+  <PropertyGroup>
+    <RebuildStfUsbNative Condition="'$(RebuildStfUsbNative)' == ''">false</RebuildStfUsbNative>
+    <StfUsbNdkDirectory Condition="'$(StfUsbNdkDirectory)' == ''">$(ANDROID_NDK_ROOT)</StfUsbNdkDirectory>
+    <_StfUsbRoot>$(MSBuildThisFileDirectory)</_StfUsbRoot>
+    <_StfUsbNativeLibrary>$(_StfUsbRoot)native-libs/arm64-v8a/libstfusb.so</_StfUsbNativeLibrary>
+  </PropertyGroup>
+
+  <!-- The binary is deliberately not distributed by this patch. A normal
+       AudioTrack build remains possible without an NDK or a USB native library.
+       Direct USB initialization reports a missing library before starting audio. -->
+  <Target Name="BuildStfUsbNative"
+          BeforeTargets="PrepareForBuild;_CategorizeAndroidLibraries"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(RebuildStfUsbNative)' == 'true'">
+    <Exec Condition="$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File &quot;$(_StfUsbRoot)Native/build-native.ps1&quot; -AndroidNdkRoot &quot;$(StfUsbNdkDirectory)&quot;" />
+    <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
+          Command="bash &quot;$(_StfUsbRoot)Native/build-native.sh&quot; &quot;$(StfUsbNdkDirectory)&quot;" />
+    <Error Condition="!Exists('$(_StfUsbNativeLibrary)')"
+           Text="The direct USB native build did not produce libstfusb.so. See docs/Android-direct-usb-audio.md." />
+  </Target>
+
+  <!-- Evaluate after the optional compile, including a first build where the
+       .so did not exist during project evaluation. Android's class-library
+       target embeds this item for propagation to every referencing app. -->
+  <Target Name="IncludeStfUsbNative"
+          BeforeTargets="_CategorizeAndroidLibraries;_CheckProjectItems"
+          DependsOnTargets="BuildStfUsbNative"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup Condition="Exists('$(_StfUsbNativeLibrary)')">
+      <AndroidNativeLibrary Include="$(_StfUsbNativeLibrary)" Abi="arm64-v8a" />
+    </ItemGroup>
+  </Target>
+</Project>

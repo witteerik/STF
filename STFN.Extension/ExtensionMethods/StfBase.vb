@@ -70,6 +70,12 @@ Public Class SftBaseExtension
     ''' <param name="AudioSystemSpecificationFilePath">The file path to the audio systems specifications file (used only for error reporting)</param>
     Public Overrides Sub LoadAudioSystemSpecifications(ByVal InputLines() As String, ByVal AudioSystemSpecificationFilePath As String)
 
+        If CurrentMediaPlayerType = AudioSystemSpecification.MediaPlayerTypes.AndroidUsb Then
+            'Keep the Windows/PortAudio parser unchanged; direct USB shares the
+            'strict core parser used by Android apps without this extension.
+            MyBase.LoadAudioSystemSpecifications(InputLines, AudioSystemSpecificationFilePath)
+            Return
+        End If
 
         'Reads first all lines and sort them into a player-MediaPlayerType specific dictionary
         Dim PlayerTypeDictionary As New SortedList(Of AudioSystemSpecification.MediaPlayerTypes, String())

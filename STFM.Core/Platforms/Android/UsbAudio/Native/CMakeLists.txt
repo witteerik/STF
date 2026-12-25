@@ -1,0 +1,37 @@
+cmake_minimum_required(VERSION 3.22)
+project(stfusb LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(stfusb SHARED stfusb.cpp uac1.cpp)
+target_compile_options(stfusb PRIVATE -Wall -Wextra -Wpedantic -Werror -fvisibility=hidden)
+if(ANDROID)
+    if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+        message(FATAL_ERROR "The STF direct USB backend currently targets Android arm64-v8a only.")
+    endif()
+    target_link_options(stfusb PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(stfusb PRIVATE Threads::Threads)
+endif()
+
+include(CTest)
+if(BUILD_TESTING AND NOT ANDROID)
+    add_executable(uac1_tests tests/uac1_tests.cpp uac1.cpp)
+    target_include_directories(uac1_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(uac1_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME descriptors_gain_feedback_pcm_fifo COMMAND uac1_tests)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(transport_tests tests/transport_tests.cpp stfusb.cpp uac1.cpp)
+        target_include_directories(transport_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_compile_options(transport_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        target_link_libraries(transport_tests PRIVATE Threads::Threads)
+        target_link_options(transport_tests PRIVATE
+            "-Wl,--wrap=ioctl" "-Wl,--wrap=fcntl" "-Wl,--wrap=close"
+            "-Wl,--wrap=poll" "-Wl,--wrap=setpriority")
+        add_test(NAME usbfs_pcm_lifecycle COMMAND transport_tests)
+    endif()
+endif()
