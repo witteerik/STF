@@ -1,0 +1,6 @@
+bin/
+obj/
+Native/out/
+Native/build/
+Tests/bin/
+Tests/obj/
