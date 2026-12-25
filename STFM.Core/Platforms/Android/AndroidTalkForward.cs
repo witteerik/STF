@@ -19,13 +19,13 @@ internal sealed class AndroidTalkForward
     private readonly AndroidAudioTrackPlayerSettings settings;
     private readonly int mask, channels;
     private readonly Func<float> gainDb;
-    private readonly Action<string?, float> status;
+    private readonly Action<string?, bool> status;
     private readonly Thread worker;
     private volatile bool cancelled;
     private int routeChanged;
 
     internal AndroidTalkForward(AndroidAudioTrackPlayerSettings settings, int[] hardwareChannels,
-        Func<float> gainDb, Action<string?, float> status)
+        Func<float> gainDb, Action<string?, bool> status)
     {
         this.settings = settings;
         mask = TalkForwardPcm.ChannelMask(hardwareChannels);
@@ -45,9 +45,9 @@ internal sealed class AndroidTalkForward
         return !worker.IsAlive || worker.Join(750);
     }
 
-    private void Report(string? error, float boostDb = 0) => MainThread.BeginInvokeOnMainThread(() =>
+    private void Report(string? error, bool headphones = false) => MainThread.BeginInvokeOnMainThread(() =>
     {
-        if (!cancelled) status(error, boostDb);
+        if (!cancelled) status(error, headphones);
     });
 
     private void Run()
@@ -80,11 +80,11 @@ internal sealed class AndroidTalkForward
             // Some Android implementations do not support the live-performance
             // preset on a particular microphone. Retry only before going live.
             bool live = false;
-            try { Monitor(input, output, rate, block, AudioSource.VoicePerformance, ref live); }
+            try { Monitor(manager, input, output, rate, block, AudioSource.VoicePerformance, ref live); }
             catch (Exception ex) when (!live && !cancelled && ex is not Java.Lang.SecurityException)
             {
                 Log.Warn(Tag, $"Live preset unavailable ({ex.Message}). Retrying with Mic.");
-                Monitor(input, output, rate, block, AudioSource.Mic, ref live);
+                Monitor(manager, input, output, rate, block, AudioSource.Mic, ref live);
             }
         }
         catch (Exception ex)
@@ -146,7 +146,22 @@ internal sealed class AndroidTalkForward
 
     private void RoutingChanged(object? sender, EventArgs e) => Interlocked.Exchange(ref routeChanged, 1);
 
-    private void Monitor(AudioDeviceInfo input, AudioDeviceInfo? output, int rate, int block,
+    // TF can run before test playback sets the calibrated media index.
+    // Observe the downstream Android volume curve without changing it.
+    private static string MediaLevel(AudioManager manager, AudioDeviceInfo sink)
+    {
+        const Android.Media.Stream media = Android.Media.Stream.Music;
+        try
+        {
+            int index = manager.GetStreamVolume(media);
+            int max = manager.GetStreamMaxVolume(media);
+            float db = manager.GetStreamVolumeDb(media, index, (int)sink.Type);
+            return FormattableString.Invariant($"mediaIndex={index}/{max} mediaCurveDb={db:F1}");
+        }
+        catch (Java.Lang.RuntimeException) { return "mediaIndex=unavailable"; }
+    }
+
+    private void Monitor(AudioManager manager, AudioDeviceInfo input, AudioDeviceInfo? output, int rate, int block,
         AudioSource source, ref bool live)
     {
         if (cancelled) return;
@@ -203,12 +218,13 @@ internal sealed class AndroidTalkForward
                 if (cancelled || sink == null) return;
                 if (IsHeadphoneOutput(sink)) pcm.EnableHeadphoneGain();
                 int effective = Tune(track, 2 * block);
+                float slider = gainDb();
                 Log.Info(Tag, $"Ready input={Name(record.RoutedDevice)} output={Name(sink)} " +
                     $"source={source} mode={track.PerformanceMode} rate={rate} block={block} " +
                     $"inputCapacity={record.BufferSizeInFrames} outputLimit={effective} channels={channels} " +
-                    $"boostDb={pcm.BoostDb} gainDb={pcm.RequestedGainDb(gainDb())}");
+                    $"slider={slider} gainDb={pcm.RequestedGainDb(slider)} {MediaLevel(manager, sink)}");
                 live = true;
-                Report(null, pcm.BoostDb);
+                Report(null, pcm.Headphones);
                 Pump(record, track, pcm, input.Id, sink.Id, rate, effective, Read, Write);
             }
             finally
@@ -313,6 +329,8 @@ internal sealed class AndroidTalkForward
         Log.Info(Tag, $"Stopped underruns={track.UnderrunCount - initialUnderruns} droppedFrames={pcm.DroppedFrames} " +
             $"outputLimit={effective} maxReadGapMs={maxReadGap} gainDb={pcm.RequestedGainDb(gainDb())} " +
             $"inputPeakDbfs={TalkForwardPcm.PeakDbfs(pcm.InputPeak)} outputPeakDbfs={TalkForwardPcm.PeakDbfs(pcm.OutputPeak)} " +
-            $"overCeilingFrames={pcm.OverCeilingFrames}");
+            $"overCeilingFrames={pcm.OverCeilingFrames} inputRmsP90Dbfs={pcm.InputLevel.P90Dbfs()} " +
+            $"outputRmsP90Dbfs={pcm.OutputLevel.P90Dbfs()} " +
+            FormattableString.Invariant($"limitedPct={pcm.LimitedPercent:F2}"));
     }
 }

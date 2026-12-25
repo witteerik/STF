@@ -124,19 +124,32 @@ configured output is absent, `AllowDefaultOutputDevice = True` permits Android's
 current output, which can be the tablet speaker. A route change during TF stops
 forwarding. Check the hardware before restarting TF.
 
-After route verification, Android outputs identified as `UsbHeadset`,
-`WiredHeadphones` or `WiredHeadset` receive a fixed +15 dB of microphone gain
-in addition to the TF slider. A built-in speaker or generic USB interface gets
-no boost. The label shows both terms while the boost is active. The slider
-ranges from −35 to +20 dB. At 0 dB the headphone gain is +15 dB, and at
-−15 dB it matches the previous 0 dB setting for ordinary speech. A peak
-limiter on boosted output acts immediately, with a 60 ms recovery time
-constant and a −1 dBFS sample ceiling. This digital limit does not specify
-or cap the physical sound pressure level at the ear. Test calibration and
-system media volume settings are independent of this gain.
+Only verified `UsbHeadset`, `WiredHeadphones` and `WiredHeadset` routes use
+the wider range. While active, the label shows the slider position followed
+by the requested microphone gain, e.g. `0 → +35 dB`. Between the minimum,
+zero and maximum positions, the headphone gain increases linearly in dB,
+rounded to the nearest whole dB.
 
-1. With headphones off the listener, start at −35 dB on the TF slider. Check
-   both earpieces, intelligibility, and a suitable level before use.
+| Slider | Headphones before limiting | Speaker or generic USB |
+| ---: | ---: | ---: |
+| −35 | −20 dB | −35 dB |
+| −22 | 0 dB | −22 dB |
+| −13 | +15 dB | −13 dB |
+| 0 (initial) | +35 dB | 0 dB |
+| +10 | +50 dB | +10 dB |
+| +20 | +65 dB | +20 dB |
+
+The previous headphone maximum is now at zero. High gain also amplifies
+background noise. The headphone limiter responds immediately, holds the
+microphone peak for 10 ms and then lets it decay with a 60 ms time constant.
+This keeps repeated peaks from distorting the intervening waveform without
+delaying the audio. The −1 dBFS sample ceiling is a digital limit. Physical
+SPL depends on the entire playback chain. TF leaves Android media volume
+and test calibration unchanged.
+
+1. With headphones off the listener, set the slider to −35 before starting
+   TF. Increase gradually. Verify both earpieces and measure speech and peak
+   levels with a suitable coupler or ear simulator before use with a listener.
 2. Run `adb logcat -v time -s STF.TalkForward` and toggle TF several times.
    Check the actual input and output on the `Ready` line. Test stop, resume,
    app backgrounding, and unplugging USB. Verify the microphone releases and
@@ -147,12 +160,21 @@ system media volume settings are independent of this gain.
    adjust the effective limit. The `BufferSize` used for test playback has
    no effect on TF. The startup code primes the initial output queue with
    silence. Subsequent buffer increases use the incoming microphone samples.
-   `Ready` and `Stopped` show the requested total gain at each instant.
-   The stop line reports peak input and processed output in dBFS, the count
-   of input frames above the limiter threshold after requested gain
-   (`overCeilingFrames`), and the longest interval between successful reads
-   (`maxReadGapMs`). If ordinary speech frequently triggers the limiter, reduce
-   the slider. These counters contain no microphone recordings.
+   Keep the slider fixed for each run. `Ready` and `Stopped` report the
+   requested gain at those instants. `Ready` also reports Android's current
+   and maximum media indices and the nominal device volume curve in dB.
+   Compare these before and after the first hearing test if levels differ.
+   `Stopped` includes the maximum read gap, session peaks and the following
+   counters. No audio is stored.
+   - `inputRmsP90Dbfs` and `outputRmsP90Dbfs` give the 90th percentiles of
+     complete 100 ms RMS windows in each signal, including pauses. The
+     reference is 32768 PCM units. A single tap has less influence on these
+     readings than on the peak over a sustained run.
+   - `overCeilingFrames` counts samples that would exceed the headphone
+     ceiling at the requested gain. `limitedPct` includes all frames where
+     the limiter reduced gain, including hold and recovery. If limiting is
+     frequent and speech gets no louder, check downstream attenuation and
+     the measured output before adding more gain.
 4. To measure total delay on the bench, record a brief acoustic tap near the
    tablet mic and the corresponding headphone output on two synchronized
    channels. Divide the sample offset between the two onsets by the recording

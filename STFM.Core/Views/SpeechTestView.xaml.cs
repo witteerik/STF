@@ -2016,12 +2016,20 @@ public partial class SpeechTestView : ContentView, IDrawable
     }
 
     private float talkbackGain;
-    private float talkForwardBoostDb;
+    private bool talkForwardHeadphones;
 
-    private void UpdateTalkForwardGainLabel() =>
-        TalkbackGainlevel_Span.Text = talkForwardBoostDb == 0
-            ? $"{talkbackGain:0} dB"
-            : $"{talkbackGain:0} + {talkForwardBoostDb:0} dB";
+    private void UpdateTalkForwardGainLabel()
+    {
+#if ANDROID
+        if (talkForwardHeadphones)
+        {
+            float requested = TalkForwardPcm.HeadphoneGainDb(talkbackGain);
+            TalkbackGainlevel_Span.Text = $"{talkbackGain:0} \u2192 {requested:+0;-0;0} dB";
+            return;
+        }
+#endif
+        TalkbackGainlevel_Span.Text = $"{talkbackGain:0} dB";
+    }
 
     public float TalkbackGain
     {
@@ -2051,7 +2059,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         var player = talkForwardPlayer;
         if (player == null) return;
         talkForwardPlayer = null;
-        talkForwardBoostDb = 0;
+        talkForwardHeadphones = false;
         UpdateTalkForwardGainLabel();
         Unloaded -= LeaveTalkForward;
         if (talkForwardWindow != null)
@@ -2112,7 +2120,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         }
     }
 
-    private void TalkForwardStatus(string? error, float boostDb = 0)
+    private void TalkForwardStatus(string? error, bool headphones = false)
     {
         if (error != null)
         {
@@ -2121,7 +2129,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             return;
         }
         if (talkForwardPlayer == null) return;
-        talkForwardBoostDb = boostDb;
+        talkForwardHeadphones = headphones;
         UpdateTalkForwardGainLabel();
         TalkbackButton.BackgroundColor = Colors.GreenYellow;
         TalkbackButton.BorderColor = Colors.YellowGreen;

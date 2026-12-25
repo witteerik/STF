@@ -1183,7 +1183,7 @@ namespace STFM
             if (error != null) Messager.MsgBox(error, Messager.MsgBoxStyle.Exclamation, "Talk-forward");
         });
 
-        internal void StartTalkForward(Action<string?, float> report)
+        internal void StartTalkForward(Action<string?, bool> report)
         {
             lock (talkForwardLock)
             {

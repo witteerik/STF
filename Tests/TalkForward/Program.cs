@@ -98,43 +98,100 @@ Check(Drain(pcm, 2).SequenceEqual<short>([71, 71, -71, -71, 2, 2, -2, -2]),
     "Limit slider attenuation to -35 dB");
 
 var headset = new TalkForwardPcm(240, 2, 48000);
-Check(headset.BoostDb == 0 && headset.RequestedGainDb(0) == 0, "No boost before route verification");
+Check(!headset.Headphones && headset.RequestedGainDb(0) == 0 && headset.RequestedGainDb(20) == 20,
+    "No boost before route verification");
 headset.EnableHeadphoneGain();
-Check(headset.RequestedGainDb(0) == 15 && headset.RequestedGainDb(-35) == -20 &&
-    headset.RequestedGainDb(20) == 35, "Fixed 15 dB headphone boost preserves the old minimum");
-Array.Fill(headset.Input, (short)1000);
+Check(headset.Headphones && headset.RequestedGainDb(-35) == -20 && headset.RequestedGainDb(0) == 35 &&
+      headset.RequestedGainDb(20) == 65 && headset.RequestedGainDb(-99) == -20 && headset.RequestedGainDb(99) == 65,
+    "Headphone endpoints and neutral gain, including out-of-range controls");
+Check(Enumerable.Range(-35, 55).All(s => headset.RequestedGainDb(s + 1) > headset.RequestedGainDb(s)),
+    "Every whole slider step raises the requested headphone gain");
+Array.Fill(headset.Input, (short)100);
 headset.Capture(240, 0);
 var rising = Drain(headset, 2);
 Check(rising[0] > 0 && rising[0] < 30 && rising[^1] == 5623, "Ramp into boosted speech with no extra block delay");
 headset.Capture(240, 0);
 Check(Drain(headset, 2, 11).All(x => x == 5623) && headset.OverCeilingFrames == 0,
-    "Quiet speech gets +15 dB in both ears, including across short writes");
-headset.Capture(240, -15);
-Drain(headset, 2);
-headset.Capture(240, -15);
-Check(Drain(headset, 2).All(x => x == 1000), "Slider at -15 dB restores original unity gain");
-Array.Fill(headset.Input, (short)0);
-headset.Capture(240, 20);
-Drain(headset, 2);
-headset.Input[0] = short.MinValue;
-headset.Input[1] = short.MaxValue;
-headset.Input[2] = 100;
-headset.Capture(3, 20);
-var peaks = Drain(headset, 2);
+    "Quiet speech gets +35 dB in both ears, including across short writes");
+foreach (var (slider, expectedLevel) in new[] { (-35, 10), (-22, 100), (-13, 562), (10, 31623) })
+{
+    headset.Capture(240, slider);
+    Drain(headset, 2);
+    headset.Capture(240, slider);
+    Check(Drain(headset, 2).All(x => x == Math.Min(expectedLevel, 29204)),
+        $"Headphone amplitude at slider {slider} respects requested gain and ceiling");
+}
+
+var loud = new TalkForwardPcm(240, 2, 48000);
+loud.EnableHeadphoneGain();
+Array.Fill(loud.Input, (short)10);
+loud.Capture(240, 20);
+Drain(loud, 2);
+loud.Capture(240, 20);
+Check(Drain(loud, 2).All(x => x == 17783), "Maximum gives +65 dB to low inputs with room below ceiling");
+loud.Input[0] = short.MinValue;
+loud.Input[1] = short.MaxValue;
+loud.Input[2] = 100;
+loud.Capture(3, 20);
+var peaks = Drain(loud, 2);
 Check(peaks[0] == -29204 && peaks[0] == peaks[1] && peaks[2] > 29200 && peaks[2] <= 29204 &&
-      peaks[2] == peaks[3] && peaks[4] > 0 && peaks[4] < 100,
+      peaks[2] == peaks[3] && peaks[4] == 89,
     "Peak reduction attacks on the first frame with identical gain at both ears");
-Check(headset.InputPeak == 32768 && headset.OutputPeak == 29204 && headset.OverCeilingFrames == 2,
+Check(loud.InputPeak == 32768 && loud.OutputPeak == 29204 && loud.OverCeilingFrames == 3,
     "Statistics count microphone frames once irrespective of output channels");
-Check(TalkForwardPcm.PeakDbfs(headset.InputPeak) == "0.0" && TalkForwardPcm.PeakDbfs(headset.OutputPeak) == "-1.0" &&
+Check(TalkForwardPcm.PeakDbfs(loud.InputPeak) == "0.0" && TalkForwardPcm.PeakDbfs(loud.OutputPeak) == "-1.0" &&
       TalkForwardPcm.PeakDbfs(0) == "-inf", "Report digital sample peaks even for silence and negative full scale");
-Array.Fill(headset.Input, (short)100);
+Array.Fill(loud.Input, (short)10);
 for (int i = 0; i < 120; i++)
 {
-    headset.Capture(240, 20);
-    var chunk = Drain(headset, 2);
-    if (chunk.Any(x => x < 0 || x > 5624)) throw new Exception("Recovery overshot requested gain.");
-    if (i == 119) Check(Math.Abs(chunk[^1] - 5623) <= 1, "Recover after a transient without overshoot");
+    loud.Capture(240, 20);
+    var chunk = Drain(loud, 2);
+    if (chunk.Any(x => x < 0 || x > 17783)) throw new Exception("Recovery overshot requested gain.");
+    if (i == 0) Check(chunk.All(x => x == 9), "Hold the peak across short reads after a tap");
+    if (i == 13) Check(chunk[^1] == 24, "60 ms exponential recovery after hold even at maximum gain");
+    if (i == 119) Check(chunk[^1] == 17783, "Recover fully after a transient without overshoot");
+}
+Check(loud.LimitedPercent is > 70 and < 85 && loud.OverCeilingFrames == 3,
+    "Report time under gain reduction separately from the three samples over threshold");
+
+// A repeating waveform should keep its shape even at deep gain reduction.
+// Releasing too quickly between peaks would flatten the quieter samples.
+foreach (int rate in new[] { 44100, 48000 })
+{
+    var sustained = new TalkForwardPcm(rate / 200, 2, rate);
+    sustained.EnableHeadphoneGain();
+    for (int i = 0; i < sustained.Input.Length; i++)
+        sustained.Input[i] = (short)(1400 * Math.Sin(Math.PI * 2 * i / sustained.Input.Length));
+    for (int i = 0; i < 40; i++)
+    {
+        sustained.Capture(sustained.Input.Length, 20);
+        var chunk = Drain(sustained, 2, 13);
+        if (i == 0) continue;
+        for (int j = 0; j < sustained.Input.Length; j++)
+            if (Math.Abs(chunk[2 * j] - sustained.Input[j] * 29204d / 1400) > 0.51 || chunk[2 * j] != chunk[2 * j + 1])
+                throw new Exception($"Distortion during sustained limiting at {rate} Hz");
+    }
+    Check(sustained.OutputPeak == 29204 && sustained.LimitedPercent > 99,
+        $"Sustained peaks preserve relative sample amplitudes at {rate} Hz");
+}
+
+var meter = new TalkForwardPcm(240, 2, 48000);
+meter.EnableHeadphoneGain();
+Check(meter.InputLevel.P90Dbfs() == "n/a", "No reading before a complete RMS window");
+Array.Fill(meter.Input, (short)100);
+for (int i = 0; i < 200; i++)
+{
+    if (i == 199) meter.Input[0] = short.MinValue;
+    meter.Capture(240, 0);
+    Drain(meter, 2);
+}
+Check(meter.InputPeak == 32768 && meter.OutputPeak == 29204 && meter.InputLevel.P90Dbfs() == "-50" &&
+      meter.OutputLevel.P90Dbfs() == "-15", "One tap changes the peak but leaves sustained level estimates intact");
+foreach (var (level, dbfs) in new[] { (0, "-inf"), (short.MinValue, "0"), (1, "-90") })
+{
+    var rms = new TalkForwardPcm.RmsMeter(44100);
+    for (int i = 0; i < 4410; i++) rms.Add((short)level);
+    Check(rms.P90Dbfs() == dbfs, $"RMS window handles level {level} without overflow");
 }
 
 var startup = new TalkForwardPcm(240, 2, 48000);
