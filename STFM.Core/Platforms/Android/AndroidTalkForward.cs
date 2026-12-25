@@ -19,13 +19,13 @@ internal sealed class AndroidTalkForward
     private readonly AndroidAudioTrackPlayerSettings settings;
     private readonly int mask, channels;
     private readonly Func<float> gainDb;
-    private readonly Action<string?> status;
+    private readonly Action<string?, float> status;
     private readonly Thread worker;
     private volatile bool cancelled;
     private int routeChanged;
 
     internal AndroidTalkForward(AndroidAudioTrackPlayerSettings settings, int[] hardwareChannels,
-        Func<float> gainDb, Action<string?> status)
+        Func<float> gainDb, Action<string?, float> status)
     {
         this.settings = settings;
         mask = TalkForwardPcm.ChannelMask(hardwareChannels);
@@ -45,9 +45,9 @@ internal sealed class AndroidTalkForward
         return !worker.IsAlive || worker.Join(750);
     }
 
-    private void Report(string? error) => MainThread.BeginInvokeOnMainThread(() =>
+    private void Report(string? error, float boostDb = 0) => MainThread.BeginInvokeOnMainThread(() =>
     {
-        if (!cancelled) status(error);
+        if (!cancelled) status(error, boostDb);
     });
 
     private void Run()
@@ -199,15 +199,17 @@ internal sealed class AndroidTalkForward
                     return TalkForwardPcm.SampleCount(bytes, count, channels);
                 }
 
-                int sinkId = VerifyStart(record, track, input.Id, output?.Id, block, Read, Write);
-                if (cancelled) return;
+                var sink = VerifyStart(record, track, input.Id, output?.Id, block, Read, Write);
+                if (cancelled || sink == null) return;
+                if (IsHeadphoneOutput(sink)) pcm.EnableHeadphoneGain();
                 int effective = Tune(track, 2 * block);
-                Log.Info(Tag, $"Ready input={Name(record.RoutedDevice)} output={Name(track.RoutedDevice)} " +
+                Log.Info(Tag, $"Ready input={Name(record.RoutedDevice)} output={Name(sink)} " +
                     $"source={source} mode={track.PerformanceMode} rate={rate} block={block} " +
-                    $"inputCapacity={record.BufferSizeInFrames} outputLimit={effective} channels={channels}");
+                    $"inputCapacity={record.BufferSizeInFrames} outputLimit={effective} channels={channels} " +
+                    $"boostDb={pcm.BoostDb} gainDb={pcm.RequestedGainDb(gainDb())}");
                 live = true;
-                Report(null);
-                Pump(record, track, pcm, input.Id, sinkId, rate, effective, Read, Write);
+                Report(null, pcm.BoostDb);
+                Pump(record, track, pcm, input.Id, sink.Id, rate, effective, Read, Write);
             }
             finally
             {
@@ -229,7 +231,7 @@ internal sealed class AndroidTalkForward
         }
     }
 
-    private int VerifyStart(AudioRecord record, AudioTrack track, int inputId, int? outputId, int block,
+    private AudioDeviceInfo? VerifyStart(AudioRecord record, AudioTrack track, int inputId, int? outputId, int block,
         Func<int> read, Func<short[], int, int, int> write)
     {
         // Preferences are requests. Only route silence until both endpoints
@@ -241,18 +243,20 @@ internal sealed class AndroidTalkForward
         while (!cancelled)
         {
             primed |= write(silence, 0, silence.Length) > 0;
+            // This check handles earlier notifications. Keep later ones pending.
+            Interlocked.Exchange(ref routeChanged, 0);
             var mic = record.RoutedDevice;
             var sink = GetOutput(track, out bool mirrored);
             if (mirrored) throw new InvalidOperationException("Talk-forward requires one output device.");
             bool ready = TalkForwardRoutesMatch(mic, sink, inputId, outputId);
             bool captured = false;
             for (int i = 0; i < 32 && read() > 0; i++) captured = true;
-            if (ready && primed && captured) return sink!.Id;
+            if (ready && primed && captured) return sink;
             if (Environment.TickCount64 >= deadline)
                 throw new InvalidOperationException($"Could not verify talk-forward routes. Actual microphone: {Name(mic)}. Output: {Name(sink)}.");
             Thread.Sleep(4);
         }
-        return -1;
+        return null;
     }
 
     private void Pump(AudioRecord record, AudioTrack track, TalkForwardPcm pcm, int inputId, int outputId,
@@ -262,8 +266,11 @@ internal sealed class AndroidTalkForward
         int underruns = track.UnderrunCount;
         int initialUnderruns = underruns;
         long lastRead = Environment.TickCount64, lastWrite = lastRead;
-        long nextCheck = lastRead, nextGrowth = lastRead + 250;
-        var silence = new short[block * channels];
+        long nextCheck = lastRead + 200, nextGrowth = lastRead + 250;
+        long maxReadGap = 0;
+        // Routing, logging and UI startup can consume the initial silent lead.
+        // Refill any free space before forwarding the first mic samples.
+        pcm.PrimeOutput(write);
 
         while (!cancelled)
         {
@@ -278,10 +285,9 @@ internal sealed class AndroidTalkForward
                 int current = track.UnderrunCount;
                 if (current > underruns && now >= nextGrowth && effective < rate / 25)
                 {
-                    // Grow only on real underruns. Give the larger queue some
-                    // lead immediately, even when both clocks run at equal rates.
+                    // The counter is retrospective. The track may already have
+                    // recovered, so don't splice silence into live speech.
                     effective = Tune(track, Math.Min(effective + block, rate / 25));
-                    write(silence, 0, silence.Length);
                     Log.Warn(Tag, $"Underruns={current - initialUnderruns} outputLimit={effective}");
                     nextGrowth = now + 500;
                 }
@@ -294,6 +300,7 @@ internal sealed class AndroidTalkForward
             if (n != 0)
             {
                 pcm.Capture(n, gainDb());
+                maxReadGap = Math.Max(maxReadGap, now - lastRead);
                 lastRead = now;
             }
             if (cancelled) break;
@@ -303,6 +310,9 @@ internal sealed class AndroidTalkForward
                 throw new InvalidOperationException("Talk-forward audio stopped flowing.");
             if (n == 0 && sent == 0) Thread.Sleep(1);
         }
-        Log.Info(Tag, $"Stopped underruns={track.UnderrunCount - initialUnderruns} droppedFrames={pcm.DroppedFrames} outputLimit={effective}");
+        Log.Info(Tag, $"Stopped underruns={track.UnderrunCount - initialUnderruns} droppedFrames={pcm.DroppedFrames} " +
+            $"outputLimit={effective} maxReadGapMs={maxReadGap} gainDb={pcm.RequestedGainDb(gainDb())} " +
+            $"inputPeakDbfs={TalkForwardPcm.PeakDbfs(pcm.InputPeak)} outputPeakDbfs={TalkForwardPcm.PeakDbfs(pcm.OutputPeak)} " +
+            $"overCeilingFrames={pcm.OverCeilingFrames}");
     }
 }

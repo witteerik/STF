@@ -67,6 +67,12 @@ Check(configured.ToString().Contains("Selected input device:\n" + micName) &&
 var mic = new AudioDeviceInfo { Id = 7, ProductName = "SM-X230", Type = AudioDeviceType.BuiltinMic };
 var usbInput = new AudioDeviceInfo { Id = 8, ProductName = "USB Mic", Type = AudioDeviceType.UsbDevice };
 var speaker = new AudioDeviceInfo { Id = 9, ProductName = "SM-X230", Type = AudioDeviceType.BuiltinSpeaker };
+Check(IsHeadphoneOutput(headphones), "Recognize the DragonFly UsbHeadset route for talk-forward gain");
+Check(IsHeadphoneOutput(new AudioDeviceInfo { Type = AudioDeviceType.WiredHeadset }) &&
+      IsHeadphoneOutput(new AudioDeviceInfo { Type = AudioDeviceType.WiredHeadphones }),
+    "Recognize the two wired headphone route types");
+Check(!IsHeadphoneOutput(speaker) && !IsHeadphoneOutput(new AudioDeviceInfo { Type = AudioDeviceType.UsbDevice }),
+    "No headphone boost on a speaker fallback or unclassified USB output");
 AudioDeviceInfo[] inputs = [usbInput, mic];
 AudioDeviceInfo[] outputs = [speaker, headphones];
 Check(FindDevice(outputs, dacName) == headphones && FindDevice(inputs, micName) == mic,
@@ -203,7 +209,7 @@ namespace STFM
 
 namespace Android.Media
 {
-    internal enum AudioDeviceType { BuiltinMic, BuiltinSpeaker, UsbDevice, UsbHeadset }
+    internal enum AudioDeviceType { BuiltinMic, BuiltinSpeaker, UsbDevice, UsbHeadset, WiredHeadset, WiredHeadphones }
     internal sealed class AudioDeviceInfo
     {
         public int Id { get; init; }

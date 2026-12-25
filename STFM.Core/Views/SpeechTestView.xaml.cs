@@ -2015,7 +2015,13 @@ public partial class SpeechTestView : ContentView, IDrawable
         TalkbackGain = (float)e.NewValue;
     }
 
-    float talkbackGain = 0;
+    private float talkbackGain;
+    private float talkForwardBoostDb;
+
+    private void UpdateTalkForwardGainLabel() =>
+        TalkbackGainlevel_Span.Text = talkForwardBoostDb == 0
+            ? $"{talkbackGain:0} dB"
+            : $"{talkbackGain:0} + {talkForwardBoostDb:0} dB";
 
     public float TalkbackGain
     {
@@ -2023,7 +2029,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         set
         {
             talkbackGain = (float)Math.Round((double)value);
-            TalkbackGainlevel_Span.Text = $"{talkbackGain:0} dB";
+            UpdateTalkForwardGainLabel();
             Globals.StfBase.SoundPlayer.TalkbackGain = talkbackGain;
         }
     }
@@ -2045,6 +2051,8 @@ public partial class SpeechTestView : ContentView, IDrawable
         var player = talkForwardPlayer;
         if (player == null) return;
         talkForwardPlayer = null;
+        talkForwardBoostDb = 0;
+        UpdateTalkForwardGainLabel();
         Unloaded -= LeaveTalkForward;
         if (talkForwardWindow != null)
         {
@@ -2104,7 +2112,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         }
     }
 
-    private void TalkForwardStatus(string? error)
+    private void TalkForwardStatus(string? error, float boostDb = 0)
     {
         if (error != null)
         {
@@ -2113,6 +2121,8 @@ public partial class SpeechTestView : ContentView, IDrawable
             return;
         }
         if (talkForwardPlayer == null) return;
+        talkForwardBoostDb = boostDb;
+        UpdateTalkForwardGainLabel();
         TalkbackButton.BackgroundColor = Colors.GreenYellow;
         TalkbackButton.BorderColor = Colors.YellowGreen;
     }

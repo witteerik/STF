@@ -124,9 +124,19 @@ configured output is absent, `AllowDefaultOutputDevice = True` permits Android's
 current output, which can be the tablet speaker. A route change during TF stops
 forwarding. Check the hardware before restarting TF.
 
-1. With headphones off the listener, start at −20 dB on the TF slider. Check
-   both earpieces, intelligibility, and a suitable level before use. The slider
-   applies gain to the microphone signal in dB. It does not specify dB SPL.
+After route verification, Android outputs identified as `UsbHeadset`,
+`WiredHeadphones` or `WiredHeadset` receive a fixed +15 dB of microphone gain
+in addition to the TF slider. A built-in speaker or generic USB interface gets
+no boost. The label shows both terms while the boost is active. The slider
+ranges from −35 to +20 dB. At 0 dB the headphone gain is +15 dB, and at
+−15 dB it matches the previous 0 dB setting for ordinary speech. A peak
+limiter on boosted output acts immediately, with a 60 ms recovery time
+constant and a −1 dBFS sample ceiling. This digital limit does not specify
+or cap the physical sound pressure level at the ear. Test calibration and
+system media volume settings are independent of this gain.
+
+1. With headphones off the listener, start at −35 dB on the TF slider. Check
+   both earpieces, intelligibility, and a suitable level before use.
 2. Run `adb logcat -v time -s STF.TalkForward` and toggle TF several times.
    Check the actual input and output on the `Ready` line. Test stop, resume,
    app backgrounding, and unplugging USB. Verify the microphone releases and
@@ -135,7 +145,14 @@ forwarding. Check the hardware before restarting TF.
    TF uses a separate PCM16 path. It requests two short blocks of output
    buffering and increases the request on repeated underruns. Android can
    adjust the effective limit. The `BufferSize` used for test playback has
-   no effect on TF.
+   no effect on TF. The startup code primes the initial output queue with
+   silence. Subsequent buffer increases use the incoming microphone samples.
+   `Ready` and `Stopped` show the requested total gain at each instant.
+   The stop line reports peak input and processed output in dBFS, the count
+   of input frames above the limiter threshold after requested gain
+   (`overCeilingFrames`), and the longest interval between successful reads
+   (`maxReadGapMs`). If ordinary speech frequently triggers the limiter, reduce
+   the slider. These counters contain no microphone recordings.
 4. To measure total delay on the bench, record a brief acoustic tap near the
    tablet mic and the corresponding headphone output on two synchronized
    channels. Divide the sample offset between the two onsets by the recording

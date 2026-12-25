@@ -25,6 +25,11 @@ internal static class AndroidPlaybackChecks
         return inputs.FirstOrDefault(device => device.Type == AudioDeviceType.BuiltinMic);
     }
 
+    // A USB interface can also feed a loudspeaker. Apply the extra microphone
+    // gain only when Android identifies the active device as headphones.
+    internal static bool IsHeadphoneOutput(AudioDeviceInfo output) =>
+        output.Type is AudioDeviceType.UsbHeadset or AudioDeviceType.WiredHeadset or AudioDeviceType.WiredHeadphones;
+
     // A permitted default output still has to become active. Once selected,
     // its ID can be pinned for the rest of the session, including on hotplug.
     internal static bool TalkForwardRoutesMatch(AudioDeviceInfo? input, AudioDeviceInfo? output,

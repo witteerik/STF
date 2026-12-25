@@ -94,8 +94,65 @@ Check(Drain(pcm, 2).SequenceEqual<short>([32767, 32767, -32768, -32768, 1000, 10
 pcm.Capture(4, -50);
 Drain(pcm, 2);
 pcm.Capture(4, -50);
-Check(Drain(pcm, 2).SequenceEqual<short>([400, 400, -400, -400, 10, 10, -10, -10]),
-    "Limit attenuation to -20 dB");
+Check(Drain(pcm, 2).SequenceEqual<short>([71, 71, -71, -71, 2, 2, -2, -2]),
+    "Limit slider attenuation to -35 dB");
+
+var headset = new TalkForwardPcm(240, 2, 48000);
+Check(headset.BoostDb == 0 && headset.RequestedGainDb(0) == 0, "No boost before route verification");
+headset.EnableHeadphoneGain();
+Check(headset.RequestedGainDb(0) == 15 && headset.RequestedGainDb(-35) == -20 &&
+    headset.RequestedGainDb(20) == 35, "Fixed 15 dB headphone boost preserves the old minimum");
+Array.Fill(headset.Input, (short)1000);
+headset.Capture(240, 0);
+var rising = Drain(headset, 2);
+Check(rising[0] > 0 && rising[0] < 30 && rising[^1] == 5623, "Ramp into boosted speech with no extra block delay");
+headset.Capture(240, 0);
+Check(Drain(headset, 2, 11).All(x => x == 5623) && headset.OverCeilingFrames == 0,
+    "Quiet speech gets +15 dB in both ears, including across short writes");
+headset.Capture(240, -15);
+Drain(headset, 2);
+headset.Capture(240, -15);
+Check(Drain(headset, 2).All(x => x == 1000), "Slider at -15 dB restores original unity gain");
+Array.Fill(headset.Input, (short)0);
+headset.Capture(240, 20);
+Drain(headset, 2);
+headset.Input[0] = short.MinValue;
+headset.Input[1] = short.MaxValue;
+headset.Input[2] = 100;
+headset.Capture(3, 20);
+var peaks = Drain(headset, 2);
+Check(peaks[0] == -29204 && peaks[0] == peaks[1] && peaks[2] > 29200 && peaks[2] <= 29204 &&
+      peaks[2] == peaks[3] && peaks[4] > 0 && peaks[4] < 100,
+    "Peak reduction attacks on the first frame with identical gain at both ears");
+Check(headset.InputPeak == 32768 && headset.OutputPeak == 29204 && headset.OverCeilingFrames == 2,
+    "Statistics count microphone frames once irrespective of output channels");
+Check(TalkForwardPcm.PeakDbfs(headset.InputPeak) == "0.0" && TalkForwardPcm.PeakDbfs(headset.OutputPeak) == "-1.0" &&
+      TalkForwardPcm.PeakDbfs(0) == "-inf", "Report digital sample peaks even for silence and negative full scale");
+Array.Fill(headset.Input, (short)100);
+for (int i = 0; i < 120; i++)
+{
+    headset.Capture(240, 20);
+    var chunk = Drain(headset, 2);
+    if (chunk.Any(x => x < 0 || x > 5624)) throw new Exception("Recovery overshot requested gain.");
+    if (i == 119) Check(Math.Abs(chunk[^1] - 5623) <= 1, "Recover after a transient without overshoot");
+}
+
+var startup = new TalkForwardPcm(240, 2, 48000);
+int primed = 0;
+startup.PrimeOutput((data, offset, n) =>
+{
+    if (n > 480 || data.AsSpan(offset, n).ContainsAnyExcept((short)0)) throw new Exception("Invalid priming block");
+    int wrote = Math.Min(90, n);
+    primed += wrote;
+    return wrote;
+});
+Check(primed == 960 && startup.QueuedFrames == 0, "Prime at most 10 ms at 48 kHz, including partial writes");
+int attempts = 0;
+startup.PrimeOutput((_, _, _) => { attempts++; return 0; });
+Check(attempts == 1, "Never wait or force in extra silence if the startup queue is full");
+Reject<InvalidOperationException>(() => startup.PrimeOutput((_, _, _) => 1), "Reject a split stereo frame while priming");
+startup.Capture(1, 0);
+Reject<InvalidOperationException>(() => startup.PrimeOutput((_, _, _) => 0), "Never prime on top of pending live speech");
 
 // At 44.1 kHz the 40 ms queue spans 1764 frames, not a multiple of 220.
 var wrap = new TalkForwardPcm(220, 3, 44100);

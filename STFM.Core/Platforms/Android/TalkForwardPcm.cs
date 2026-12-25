@@ -45,6 +45,26 @@ internal sealed class TalkForwardPcm
     private float gain, target, step;
     private int ramp;
     private float lastDb = float.NaN;
+    private const float PeakCeiling = 29204f; // -1 dBFS, sample peak
+    private readonly float releaseStep;
+    private float attenuation = 1f;
+
+    internal float BoostDb { get; private set; }
+    internal int InputPeak { get; private set; }
+    internal int OutputPeak { get; private set; }
+    internal long OverCeilingFrames { get; private set; }
+
+    // Only called after verifying the actual route, before live capture.
+    internal void EnableHeadphoneGain()
+    {
+        BoostDb = 15f;
+        lastDb = float.NaN;
+    }
+
+    internal float RequestedGainDb(float sliderDb) => Math.Clamp(sliderDb, -35f, 20f) + BoostDb;
+
+    internal static string PeakDbfs(int peak) => peak == 0 ? "-inf" :
+        (20 * Math.Log10(peak / 32768d)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
 
     internal short[] Input { get; }
     internal int QueuedFrames => count / channels;
@@ -55,6 +75,7 @@ internal sealed class TalkForwardPcm
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(channels);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockFrames);
         this.channels = channels;
+        releaseStep = 1f - MathF.Exp(-1f / (0.060f * rate));
         Input = new short[blockFrames];
         // No prefill here. This only absorbs bursty USB I/O or clock drift.
         queue = new short[checked(Math.Max(rate / 25, blockFrames * 2) * channels)];
@@ -79,7 +100,7 @@ internal sealed class TalkForwardPcm
         if (lastDb != db)
         {
             lastDb = db;
-            target = MathF.Pow(10f, Math.Clamp(db, -20f, 20f) / 20f);
+            target = MathF.Pow(10f, RequestedGainDb(db) / 20f);
             ramp = Input.Length;
             step = (target - gain) / ramp;
         }
@@ -88,11 +109,43 @@ internal sealed class TalkForwardPcm
         for (int i = 0; i < frames; i++)
         {
             if (ramp > 0) gain = --ramp == 0 ? target : gain + step;
-            short sample = (short)Math.Clamp(MathF.Round(Input[i] * gain), short.MinValue, short.MaxValue);
+            InputPeak = Math.Max(InputPeak, Math.Abs((int)Input[i]));
+            float value = Input[i] * gain;
+            if (BoostDb > 0)
+            {
+                // Instant attack and 60 ms exponential recovery, with no lookahead
+                // buffer. Use one gain for both ears. Quiet speech stays linear.
+                float magnitude = MathF.Abs(value);
+                if (magnitude > PeakCeiling) OverCeilingFrames++;
+                attenuation += (1f - attenuation) * releaseStep;
+                if (magnitude * attenuation > PeakCeiling)
+                    attenuation = PeakCeiling / magnitude;
+                value *= attenuation;
+            }
+            short sample = (short)Math.Clamp(MathF.Round(value), short.MinValue, short.MaxValue);
+            OutputPeak = Math.Max(OutputPeak, Math.Abs((int)sample));
             for (int c = 0; c < channels; c++) queue[tail++] = sample;
             if (tail == queue.Length) tail = 0;
         }
         count += frames * channels;
+    }
+
+    // Top up only the initial two-block target. Android may still have
+    // silence queued from route verification. Never wait for free space.
+    internal void PrimeOutput(Func<short[], int, int, int> write)
+    {
+        if (count != 0) throw new InvalidOperationException("Cannot prime during live playback.");
+        Array.Clear(queue, 0, Input.Length * channels);
+        int left = 2 * Input.Length * channels;
+        while (left > 0)
+        {
+            int requested = Math.Min(Input.Length * channels, left);
+            int n = write(queue, 0, requested);
+            if (n == 0) break;
+            if (n < 0 || n > requested || n % channels != 0)
+                throw new InvalidOperationException("Invalid talk-forward priming write.");
+            left -= n;
+        }
     }
 
     // A nonblocking write may consume only a prefix, or no frames at all.
