@@ -93,6 +93,7 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
                 .DistinctBy(x => x.DeviceName).ToArray();
             if (candidates.Length == 0)
                 throw new InvalidOperationException("Select at least one device to inspect.");
+            VerifyNativeLibrary();
             Watch(candidates.Select(x => x.DeviceName));
             foreach (var candidate in candidates)
             {
@@ -107,6 +108,7 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
     public Task StartAsync(ProbeRequest request) => ExecuteOperationAsync("Preparing playback", async token =>
     {
         var targets = request.GetTargets();
+        VerifyNativeLibrary();
         LogRoutingSetting();
         Watch(targets.Select(x => x.Device.DeviceName));
         _statusA = "A: idle";
@@ -251,6 +253,29 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
             _gate.Release();
             Notify();
         }
+    }
+
+    private void VerifyNativeLibrary()
+    {
+        string? nativeDirectory = _context.ApplicationInfo?.NativeLibraryDir;
+        string? nativePath = string.IsNullOrEmpty(nativeDirectory)
+            ? null : Path.Combine(nativeDirectory, "libdualusb.so");
+        _report.Add($"Native library check: libdualusb.so; " +
+            $"process={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; " +
+            $"pointerBits={IntPtr.Size * 8}; " +
+            $"nativeDirectory={nativeDirectory ?? "(unavailable)"}; fileOnDisk={File.Exists(nativePath)}.");
+        try
+        {
+            NativeUsb.VerifyLibraryLoaded();
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            throw new InvalidOperationException(
+                "The probe's native USB library (libdualusb.so) could not be loaded or is outdated. " +
+                "Rebuild and reinstall StfUsbAudioProbe. No USB stream was started. " +
+                "The diagnostic log includes the library path, process architecture, and original error.", ex);
+        }
+        _report.Add("Native USB library load check passed.");
     }
 
     private async Task ObtainPermissionAsync(UsbDevice device, CancellationToken token)

@@ -13,7 +13,7 @@ This is an experimental transport and waveform test. It is not a calibrated audi
 | Managed target | .NET 10, `net10.0-android36.0` |
 | Minimum Android version | Android 12 / API 31 |
 | Processors | 32-bit ARM / `android-arm` and 64-bit ARM / `android-arm64`; both included by default |
-| App version | 0.2.0 (build 2) |
+| App version | 0.2.1 (build 3) |
 | MAUI Controls package | 10.0.110 |
 | USB vendor | AudioQuest, `0x21B4` / decimal 8628 |
 | DragonFly Black | Product `0x0083` / decimal 131 |
@@ -36,13 +36,39 @@ Device selection uses the physical USB path and device identity, not just the mo
 
 The parser deliberately rejects unrecognized devices, unsupported formats, and ambiguous descriptors. This is not a general-purpose UAC2/UAC3 driver. A future revision or different DAC may require a descriptor-based extension even if its product name looks familiar.
 
+## Visual Studio deployment fix in 0.2.1
+
+Version 0.2.0 could compile and install successfully from Visual Studio, then fail
+with `System.DllNotFoundException: dualusb` on the first native call. The native
+files could be present on the build computer while absent from the installed APK.
+
+The project previously added `AndroidNativeLibrary` items inside a build target.
+Visual Studio can evaluate the project again for a separate `SignAndroidPackage`
+step that skips that target. The packaging step then saw no custom native-library
+items. A normal command-line build included them, which is why the earlier CLI
+validation did not catch the problem.
+
+Version 0.2.1 declares the selected libraries during project evaluation and runs
+the native-file validation in packaging-only invocations too. It retains API 31
+as the minimum and supports both ARM ABIs. The C++ source and native build scripts
+are unchanged: existing API 31 libraries from the previous source build can be
+reused. No replacement binary is supplied.
+
+**Inspect descriptors** and **Start test** now check that the native library loads
+before requesting USB access. A successful check is logged as
+`Native USB library load check passed.` A failure records the process architecture,
+pointer width, native-library directory, on-disk file presence, and original
+exception. Loading is not attempted during app construction, so the diagnostic
+page remains available if a load problem occurs. The on-disk check is diagnostic
+only; it does not prevent loading a library directly from an APK.
+
 ## Apply the patch
 
-The Android 12 source patch was prepared against:
+The Visual Studio native-packaging source patch was prepared against:
 
 ```text
 branch: feature/android-usb-player
-commit: d35de81587aaa8cb4d7a044ab09931eb9a0741b5
+commit: d010a416d2c6617b41cb3e795145f97629933dec
 ```
 
 From the STF repository root, check the patch before applying it. Replace the example filename with the actual downloaded patch:
@@ -50,22 +76,22 @@ From the STF repository root, check the patch before applying it. Replace the ex
 ```powershell
 git status --short
 git branch --show-current
-git apply --check "C:\path\to\STF-UsbProbe-Android12-d35de81.patch"
-git apply "C:\path\to\STF-UsbProbe-Android12-d35de81.patch"
+git apply --check "C:\path\to\STF-UsbProbe-NativePackaging-d010a41.patch"
+git apply "C:\path\to\STF-UsbProbe-NativePackaging-d010a41.patch"
 ```
 
 If `--check` reports a conflict, resolve the base/version difference before applying anything. Existing uncommitted STF work need not be discarded. The historical API 36 ARM64 binary remains unchanged in the repository, but the updated project explicitly excludes it from the APK. A missing API 31 library produces a build error with instructions to compile it locally.
 
 ## Build and launch in Visual Studio
 
-1. Apply the patch and build both native libraries using the commands in **Build the native libraries** below. Use your existing NDK installation; NDK r30 is the version used for verification.
-2. With Visual Studio closed, delete only `StfUsbAudioProbe/bin` and `StfUsbAudioProbe/obj` to remove previous API 36-only build outputs.
+1. Apply the patch. Reuse your existing API 31 native libraries if already built; otherwise build them using **Build the native libraries** below. NDK r30 is the version used for native verification.
+2. With Visual Studio closed, delete only `StfUsbAudioProbe/bin` and `StfUsbAudioProbe/obj` to remove previous generated APKs and build state. Keep the native libraries under `Platforms/Android/native-libs/android-31`.
 3. Open `STF.sln` using a Visual Studio installation with .NET 10 MAUI Android support and Android SDK platform 36. You do not need to retarget the project to Android 12 or install SDK platform 31 to build it.
 4. Right-click **StfUsbAudioProbe** and select **Set as Startup Project**.
 5. Choose **Debug** and the Lenovo Android 12 device or the Samsung Android 16 device. Both 32-bit and 64-bit ARM are supported; x86/x64 emulators are not included.
 6. Build and deploy the startup project. Building only this project avoids unrelated STF projects or platform targets.
 
-Managed assemblies are embedded into the APK so the installed diagnostic can also be launched directly from the tablet after deployment. The page subtitle now reads **Android 12+** and the diagnostic report records version **0.2.0 (2)**, the device API level, available ABIs, and the actual process architecture/pointer width.
+Managed assemblies are embedded into the APK so the installed diagnostic can also be launched directly from the tablet after deployment. The page subtitle reads **Android 12+** and the diagnostic report records version **0.2.1 (3)**, the device API level, available ABIs, and the actual process architecture/pointer width.
 
 For a command-line build from the repository root:
 
@@ -163,7 +189,8 @@ Describe which DACs were connected, the selected A/B paths, the hub, whether sin
 | Cleanup/reattachment warning | The report includes the failing restoration step. Stop the app and unplug/replug the affected devices before the next test or normal STF playback. |
 | Install error `Requires newer sdk version #36 (current version is #31)` | The old APK still requires Android 16. Apply this patch, build the API 31 native libraries, clear the probe's `bin`/`obj`, rebuild, and install the new APK. Keep the compile target at `net10.0-android36.0`. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | Check `ro.product.cpu.abilist`. Build the default universal ARM APK or select the matching ARM runtime. x86/x64 are not supported. |
-| Native library missing or `DllNotFoundException` | Run the updated native script, verify both `android-31` ABI directories contain `libdualusb.so`, then rebuild and reinstall. The historical API 36 binary is deliberately ignored. |
+| `DllNotFoundException: dualusb` after deploying version 0.2.0 from Visual Studio | Apply the 0.2.1 packaging fix, clear the probe's `bin`/`obj`, rebuild, and redeploy. The old project could omit the native library during the separate IDE packaging step even when compilation succeeded. Existing API 31 native libraries can be reused. |
+| Native library missing or a load failure with version 0.2.1 | Check the new native-load diagnostic and original exception. If the build inputs are missing, run the native script to create the `android-31` ABI libraries. Rebuild and reinstall the app. A loader error occurs before USB streaming and does not establish a DAC/USB-routing problem. |
 | `EntryPointNotFoundException` / outdated native-library message | Rebuild native code with the supplied script, then rebuild and reinstall the application. Managed code and the native ABI must match. |
 
 The endpoint's descriptor maximum can influence bandwidth reservation even though the actual 48 kHz audio payload is smaller. A USB 3 hub also does not turn a full-speed DragonFly into a high-speed audio endpoint. Preserve the full report if each DAC works alone but the dual test fails.
@@ -194,7 +221,7 @@ The normal C ABI is `du_probe`, `du_start`, `du_status`, and `du_finish`. `du_fi
 
 ## Build the native libraries
 
-This is required once after applying the Android 12 patch, and again after native source changes. The scripts use the NDK's Clang directly, statically include its C++ runtime, and build both ARM ABIs for API 31 with 16 KiB ELF segment alignment. They publish the results only after both compilations succeed. No CMake, Ninja, or Visual C++ solution project is needed for this script-based build.
+This is required once for the Android 12-compatible libraries, and again after native source changes. The 0.2.1 packaging fix does not require rebuilding already generated API 31 libraries. The scripts use the NDK's Clang directly, statically include its C++ runtime, and build both ARM ABIs for API 31 with 16 KiB ELF segment alignment. They publish the results only after both compilations succeed. No CMake, Ninja, or Visual C++ solution project is needed for this script-based build.
 
 On Windows, from the repository root:
 
@@ -250,7 +277,11 @@ The descriptor/feedback/PCM suite checks valid and malformed descriptors, format
 
 ## Validation status
 
-Build and compatibility validation on 2026-12-28:
+### Earlier API 31 validation (0.2.0, command-line build)
+
+The following checks passed on 2026-12-28. They did not exercise Visual Studio's
+separate packaging invocation, which was subsequently found to omit the native
+library in that version.
 
 - The full Android Debug build succeeded with .NET SDK 10.0.405, with **zero warnings and zero errors**, and produced a signed APK.
 - The signed APK manifest specifies minimum API 31 and target API 36, app version 0.2.0 (2), and both `armeabi-v7a` and `arm64-v8a`.
@@ -260,6 +291,39 @@ Build and compatibility validation on 2026-12-28:
 - Both existing Linux host test suites passed: 58,944 descriptor/feedback/PCM checks and 232 mocked USBFS lifecycle checks, including two same-model devices, manual stop, missing feedback, short output, unplugging, bandwidth failure, and cleanup. Poll-based lifecycle assertion counts can vary between runs.
 - MSBuild native item selection was checked for the default universal build and an explicit ARM32 build. Removing the generated ARM32 library produced the intended build error even with the legacy API 36 binary present.
 - The optional MSBuild native rebuild succeeded from absent generated libraries, using an explicit NDK path, and selected both newly built API 31 outputs for packaging.
+
+### Visual Studio packaging regression (0.2.1)
+
+The pre-fix failure was reproduced with .NET SDK 10.0.405 and Android workload
+36.1.2 by running these as **two separate MSBuild processes** after restoring a
+clean probe copy with the API 31 native libraries present:
+
+```powershell
+dotnet msbuild .\StfUsbAudioProbe\StfUsbAudioProbe.csproj -t:Build -p:Configuration=Debug -p:RuntimeIdentifier=android-arm -p:BuildingInsideVisualStudio=true
+dotnet msbuild .\StfUsbAudioProbe\StfUsbAudioProbe.csproj -t:SignAndroidPackage -p:Configuration=Debug -p:RuntimeIdentifier=android-arm -p:BuildingInsideVisualStudio=true -getItem:AndroidNativeLibrary
+```
+
+Before the fix, both commands succeeded, but the second invocation returned an
+empty native-library item list, and both signed and unsigned APKs lacked
+`lib/armeabi-v7a/libdualusb.so`. The source library and the generated .NET native
+loader cache were present. This reproduced a packaging omission without requiring
+the physical tablet.
+
+After the fix, the same separate build/sign sequence passed for an explicit ARM32
+build and for the default universal ARM build:
+
+- The ARM32 APK contains `lib/armeabi-v7a/libdualusb.so`.
+- The universal APK contains both `lib/armeabi-v7a/libdualusb.so` and
+  `lib/arm64-v8a/libdualusb.so`.
+- Every packaged native file matches the existing API 31 source-build input byte
+  for byte. No native recompilation was needed for this correction.
+- The manifest reports minimum API 31, target API 36, and version 0.2.1 (3).
+- Both APKs passed 16 KiB ZIP alignment and signature verification for API 31.
+- Removing the selected native file before a separate packaging invocation caused
+  the intended missing-library build error. The file was restored afterward.
+
+These checks exercised the SDK's Visual Studio target sequence on Linux; the
+Windows IDE itself and the physical Lenovo were not available for execution.
 
 See `Native/PREBUILT.md` for the build paths, flags, and historical binary provenance. The Windows PowerShell script was reviewed but not executed on Windows; the native build and APK validation above were performed on Linux. No APK or newly compiled native library is included in this source patch.
 
@@ -271,6 +335,7 @@ The native libraries are built from the C++ source in this project with the Andr
 
 Primary documentation:
 
+- [.NET for Android native-library build items and ABI metadata](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-items#androidnativelibrary).
 - [.NET for Android build properties, including the minimum OS setting](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-properties).
 - [Android Intent APIs, including the API 33 typed parcelable overload](https://developer.android.com/reference/android/content/Intent).
 - [Android Context APIs, including the API 33 receiver flags](https://developer.android.com/reference/android/content/Context).

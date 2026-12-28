@@ -12,8 +12,8 @@
     <RootNamespace>StfUsbAudioProbe</RootNamespace>
     <ApplicationTitle>STF Dual USB Probe</ApplicationTitle>
     <ApplicationId>se.resonic.stf.usbaudioprobe</ApplicationId>
-    <ApplicationDisplayVersion>0.2.0</ApplicationDisplayVersion>
-    <ApplicationVersion>2</ApplicationVersion>
+    <ApplicationDisplayVersion>0.2.1</ApplicationDisplayVersion>
+    <ApplicationVersion>3</ApplicationVersion>
     <Platforms>AnyCPU</Platforms>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <!-- A self-contained diagnostic install also starts without the VS debugger. -->
@@ -22,6 +22,7 @@
     <PublishTrimmed>false</PublishTrimmed>
     <RebuildUsbProbeNative Condition="'$(RebuildUsbProbeNative)' == ''">false</RebuildUsbProbeNative>
     <UsbProbeNdkDirectory Condition="'$(UsbProbeNdkDirectory)' == ''">$(AndroidNdkDirectory)</UsbProbeNdkDirectory>
+    <_UsbProbeSelectedRuntimes>;$(RuntimeIdentifier);$(RuntimeIdentifiers);</_UsbProbeSelectedRuntimes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,6 +32,15 @@
     <!-- Exclude automatically discovered native outputs, including the legacy API 36
          binary. Only the API 31 libraries selected below may enter this APK. -->
     <AndroidNativeLibrary Remove="Native/**;Platforms/Android/native-libs/**" />
+    <!-- Visual Studio evaluates packaging/deployment separately from Build.
+         Declare native items during evaluation so every invocation sees them,
+         even when it does not run the Android compilation targets. Do not use
+         Exists() here: an optional first native rebuild can create the files. -->
+    <_UsbProbeNative Include="Platforms/Android/native-libs/android-31/armeabi-v7a/libdualusb.so"
+                     Abi="armeabi-v7a" Condition="$(_UsbProbeSelectedRuntimes.Contains(';android-arm;'))" />
+    <_UsbProbeNative Include="Platforms/Android/native-libs/android-31/arm64-v8a/libdualusb.so"
+                     Abi="arm64-v8a" Condition="$(_UsbProbeSelectedRuntimes.Contains(';android-arm64;'))" />
+    <AndroidNativeLibrary Include="@(_UsbProbeNative)" />
     <None Remove="Platforms/Android/native-libs/**/*.so" />
     <Compile Remove="Native/**;Tests/**" />
   </ItemGroup>
@@ -49,7 +59,7 @@
     <Exec Condition="!$([MSBuild]::IsOSPlatform('Windows'))"
           Command="bash &quot;$(MSBuildProjectDirectory)/Native/build-native.sh&quot; $(_UsbProbeUnixNdkArgument)" />
   </Target>
-  <Target Name="CheckDualUsbNative" BeforeTargets="_CategorizeAndroidLibraries;_CheckProjectItems"
+  <Target Name="CheckDualUsbNative" BeforeTargets="_CategorizeAndroidLibraries;_CheckProjectItems;_PrepareBuildApk;_BuildApkEmbed;_BuildApkFastDev"
           DependsOnTargets="RebuildDualUsbNative"
           Condition="'$(DesignTimeBuild)' != 'true' and '$(_ComputeFilesToPublishForRuntimeIdentifiers)' != 'true'">
     <ItemGroup>
@@ -60,18 +70,7 @@
            Text="The USB probe requires android-arm and/or android-arm64. See README.md." />
     <Error Condition="'%(_UsbProbeRuntime.Identity)' != 'android-arm' and '%(_UsbProbeRuntime.Identity)' != 'android-arm64'"
            Text="The USB probe supports android-arm and android-arm64 only; '%(_UsbProbeRuntime.Identity)' has no native USB backend." />
-    <ItemGroup>
-      <_UsbProbeNative Include="Platforms/Android/native-libs/android-31/armeabi-v7a/libdualusb.so"
-                       Abi="armeabi-v7a" Condition="'%(_UsbProbeRuntime.Identity)' == 'android-arm'" />
-      <_UsbProbeNative Include="Platforms/Android/native-libs/android-31/arm64-v8a/libdualusb.so"
-                       Abi="arm64-v8a" Condition="'%(_UsbProbeRuntime.Identity)' == 'android-arm64'" />
-    </ItemGroup>
     <Error Condition="!Exists('%(_UsbProbeNative.Identity)')"
            Text="The Android 12 native USB library is missing: %(_UsbProbeNative.Identity). Run StfUsbAudioProbe/Native/build-native.ps1 with your Android NDK (or build-native.sh), then rebuild the app. The older API 36 binary is not used. See README.md." />
-    <ItemGroup>
-      <!-- Select after the optional rebuild, so a first build can create the files. -->
-      <AndroidNativeLibrary Remove="Native/**;Platforms/Android/native-libs/**" />
-      <AndroidNativeLibrary Include="@(_UsbProbeNative)" />
-    </ItemGroup>
   </Target>
 </Project>

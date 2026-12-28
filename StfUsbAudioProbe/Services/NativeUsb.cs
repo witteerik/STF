@@ -10,6 +10,9 @@ internal static class NativeUsb
 {
     private const string Library = "dualusb";
 
+    [DllImport(Library, EntryPoint = "du_version", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr VersionNative();
+
     [DllImport(Library, EntryPoint = "du_probe", CallingConvention = CallingConvention.Cdecl)]
     private static extern int ProbeNative(int fd, [Out] byte[] json, int capacity);
 
@@ -25,6 +28,14 @@ internal static class NativeUsb
 
     [DllImport(Library, EntryPoint = "du_finish", CallingConvention = CallingConvention.Cdecl)]
     private static extern int FinishNative(IntPtr handle, [Out] byte[] json, int capacity);
+
+    // A read-only native call that needs no USB descriptor or device permission.
+    // Keep it out of app construction so a loader error can be shown and shared.
+    internal static void VerifyLibraryLoaded()
+    {
+        if (VersionNative() == IntPtr.Zero)
+            throw new InvalidOperationException("The native USB library returned an invalid version pointer.");
+    }
 
     internal static string Probe(int fd)
     {
