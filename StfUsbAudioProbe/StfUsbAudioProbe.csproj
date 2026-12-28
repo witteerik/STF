@@ -12,8 +12,8 @@
     <RootNamespace>StfUsbAudioProbe</RootNamespace>
     <ApplicationTitle>STF Dual USB Probe</ApplicationTitle>
     <ApplicationId>se.resonic.stf.usbaudioprobe</ApplicationId>
-    <ApplicationDisplayVersion>0.2.1</ApplicationDisplayVersion>
-    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationDisplayVersion>0.3.0</ApplicationDisplayVersion>
+    <ApplicationVersion>4</ApplicationVersion>
     <Platforms>AnyCPU</Platforms>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <!-- A self-contained diagnostic install also starts without the VS debugger. -->

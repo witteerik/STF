@@ -15,6 +15,14 @@ default universal APK. An explicit `-r android-arm` or `-r android-arm64` build
 requires the selected ABI.
 The scripts also retain build outputs in `Native/out/android-31/<ABI>/`.
 
+## Native rebuild required for 0.3.0
+
+The hardware-gain diagnostic adds native exports and changes native source.
+Rebuild both API 31 libraries with the existing script before rebuilding and
+reinstalling the MAUI app. The 0.2.x libraries are not sufficient for this update.
+The managed preflight requires `du_gain_api_version()` to return `1`; an older
+library produces an explicit rebuild/reinstall error before USB access.
+
 ## Build from source
 
 Use the official Android NDK, preferably r30. No Visual C++ solution project,
@@ -42,7 +50,11 @@ The shared build settings are C++17, `-O2`, position-independent code, the stati
 C++ runtime, hidden application symbol visibility, strict compiler warnings,
 and a link check for unresolved symbols. Linker maximum and common page sizes
 are both 16,384 bytes. A separate `libc++_shared.so` is not required. The C ABI
-remains `du_probe`, `du_start`, `du_status`, `du_finish`, `du_stop`, and `du_version`.
+retains `du_probe`, `du_start`, `du_status`, `du_finish`, `du_stop`, and `du_version`,
+and adds `du_start_with_gain` and `du_gain_api_version`. The old `du_start`
+signature retains inherited-gain behavior; the new app uses the new entry point
+for both inherited and explicitly controlled tests. No existing signature was
+changed in place.
 The exact compiler and linker flags are recorded in the scripts.
 
 For a manual CMake cross-build, configure each ABI in a separate build directory
@@ -71,8 +83,11 @@ pointer-sized handles. It does not impose a 64-bit structure layout on a 32-bit
 process. Lowering the API baseline and supplying both ABIs makes it possible to
 test on Android 12; it does not establish that a particular Lenovo USB host
 controller or kernel supports the simultaneous transfers. Verify both DACs on
-the physical tablet. The tone format, feedback handling, and USB transfer
-behavior are unchanged by this compatibility update.
+the physical tablet. The tone format and feedback-based packet scheduling are
+unchanged. Version 0.3.0 adds descriptor-derived hardware mute/volume snapshots
+during setup, and an opt-in temporary hardware-gain/unmute test with readback and
+restoration. It does not establish analogue output level or prove the cause of
+the reported Lenovo silence without a physical test.
 
 ## Third-party runtime notices
 

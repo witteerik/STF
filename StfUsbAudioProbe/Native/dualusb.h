@@ -23,6 +23,16 @@ DU_EXPORT int du_start(int fd, int rate, int frequency, double dbfs,
                        int channel_mask, int duration_ms, void** handle,
                        char* error, int capacity);
 
+// Gain API 1. Mode 0 preserves inherited hardware gain and only reads a setup
+// snapshot. Mode 1 temporarily sets the requested <=0 dB gain and unmutes only
+// advertised controls, verifying readback before streaming and restoring exact
+// original raw controls on orderly teardown. Forced process death cannot run
+// this restoration. du_start above is retained and forwards to mode 0.
+DU_EXPORT int du_start_with_gain(int fd, int rate, int frequency, double digital_dbfs,
+                                 int channel_mask, int duration_ms, int control_hardware_gain,
+                                 double hardware_db, void** handle, char* error, int capacity);
+DU_EXPORT int du_gain_api_version(void);
+
 // Use one managed lifecycle lock: never call du_stop concurrently with status.
 // JSON is NUL-terminated UTF-8. 0=success, -1=error, -2=buffer too small.
 DU_EXPORT int du_status(void* handle, char* json, int capacity);

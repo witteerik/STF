@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -40,8 +41,106 @@ struct Alternate {
     int channels = 0;
     int bytes = 0;
     int bits = 0;
+    int terminal_link = 0;
     std::vector<Endpoint> endpoints;
 };
+
+struct Entity {
+    int type = 0;
+    int id = 0;
+    int source = 0;
+    int channels = 0;
+    int terminal_type = 0;
+    FeatureUnit feature;
+};
+
+// Adapted from the production USB player's descriptor-derived graph parser.
+// Keep this independent of PCM selection so missing gain metadata does not
+// disable the existing inherited-volume diagnostic.
+FeatureUnit playback_feature(const std::vector<uint8_t>& configuration,
+                             int control_interface, int terminal_link) {
+    std::map<int, Entity> entities;
+    bool selected_control = false;
+    for (size_t offset = 0; offset < configuration.size();) {
+        if (configuration.size() - offset < 2) reject("Truncated gain descriptor header.");
+        const uint8_t* d = configuration.data() + offset;
+        const size_t length = d[0];
+        if (length < 2 || length > configuration.size() - offset)
+            reject("Invalid gain descriptor length.");
+        if (d[1] == 4) {
+            if (length < 9) reject("Truncated gain interface descriptor.");
+            selected_control = d[2] == control_interface && d[3] == 0 &&
+                               d[5] == 1 && d[6] == 1 && d[7] == 0;
+        } else if (selected_control && d[1] == 0x24) {
+            if (length < 3) reject("Truncated AudioControl entity descriptor.");
+            const int subtype = d[2];
+            if (subtype >= 2 && subtype <= 8) {
+                if (length < 4 || d[3] == 0) reject("Invalid AudioControl entity ID.");
+                Entity node;
+                node.type = subtype;
+                node.id = d[3];
+                if (subtype == 2) {
+                    if (length < 12) reject("Truncated UAC1 input terminal.");
+                    node.terminal_type = le16(d + 4);
+                    node.channels = d[7];
+                } else if (subtype == 3) {
+                    if (length < 9) reject("Truncated UAC1 output terminal.");
+                    node.source = d[7];
+                } else if (subtype == 6) {
+                    if (length < 8) reject("Truncated UAC1 Feature Unit.");
+                    const int control_size = d[5];
+                    if (control_size < 1 || control_size > 4 || (length - 7) % control_size != 0)
+                        reject("Invalid Feature Unit bControlSize or length.");
+                    const size_t count = (length - 7) / control_size;
+                    if (count < 1 || count > 33) reject("Invalid Feature Unit control count.");
+                    node.source = d[4];
+                    node.feature.id = node.id;
+                    node.feature.source_id = node.source;
+                    for (size_t channel = 0; channel < count; ++channel) {
+                        uint32_t controls = 0;
+                        for (int byte = 0; byte < control_size; ++byte)
+                            controls |= static_cast<uint32_t>(d[6 + channel * control_size + byte]) << (8 * byte);
+                        node.feature.controls.push_back(controls);
+                    }
+                }
+                if (!entities.emplace(node.id, node).second)
+                    reject("Duplicate AudioControl entity ID.");
+            }
+        }
+        offset += length;
+    }
+    const auto input = entities.find(terminal_link);
+    if (input == entities.end() || input->second.type != 2 ||
+        input->second.terminal_type != 0x0101 || input->second.channels != 2)
+        reject("AudioStreaming terminal link does not identify a stereo USB streaming input terminal.");
+    int selected_feature = 0;
+    for (const auto& entry : entities) {
+        if (entry.second.type != 3) continue;
+        std::set<int> visited;
+        std::vector<int> features;
+        int current = entry.first;
+        while (current != terminal_link && current != 0) {
+            if (!visited.insert(current).second) reject("Cycle in the AudioControl entity graph.");
+            auto node = entities.find(current);
+            if (node == entities.end()) break;
+            if (node->second.type == 6) features.push_back(current);
+            else if (node->second.type != 3) break;
+            current = node->second.source;
+        }
+        if (current != terminal_link) continue;
+        if (features.size() != 1)
+            reject("The playback path must have exactly one standard UAC1 Feature Unit for gain control.");
+        if (selected_feature != 0 && selected_feature != features.front())
+            reject("Multiple output paths use different Feature Units; hardware gain mapping is ambiguous.");
+        selected_feature = features.front();
+    }
+    if (selected_feature == 0)
+        reject("No supported UAC1 Feature Unit connects the selected USB stream to an output terminal.");
+    const auto& feature = entities.at(selected_feature).feature;
+    if (feature.controls.size() != 1 && feature.controls.size() != 3)
+        reject("The playback Feature Unit must describe master-only or master, left and right controls.");
+    return feature;
+}
 
 } // namespace
 
@@ -115,6 +214,7 @@ Format select_format(const std::vector<uint8_t>& device,
                 if (subtype == 1) {
                     if (length < 7) reject("Truncated AudioStreaming general descriptor.");
                     a.pcm = le16(d + 5) == 1;
+                    a.terminal_link = d[3];
                 } else if (subtype == 2) {
                     if (length < 8) reject("Truncated Type I audio format descriptor.");
                     if (d[3] == 1) {
@@ -216,10 +316,51 @@ Format select_format(const std::vector<uint8_t>& device,
         chosen.feedback_packet_bytes = feedback->maximum;
         chosen.feedback_interval = feedback->interval;
         chosen.rate_control = out.rate_control;
+        chosen.terminal_link = a.terminal_link;
     }
     if (best_score < 0)
         reject("No supported 48 kHz stereo UAC1 asynchronous output with a 3-byte explicit feedback endpoint was found.");
+    try {
+        chosen.feature = playback_feature(configuration, chosen.control_interface, chosen.terminal_link);
+    } catch (const std::runtime_error& e) {
+        chosen.feature_error = e.what();
+    }
     return chosen;
+}
+
+std::vector<GainControl> enumerate_gain_controls(const Format& format) {
+    const auto& feature = format.feature;
+    if (!format.feature_error.empty()) reject(format.feature_error);
+    if (feature.id <= 0 || (feature.controls.size() != 1 && feature.controls.size() != 3))
+        reject("A verified stereo UAC1 Feature Unit is required for hardware controls.");
+    std::vector<GainControl> controls;
+    for (int selector : {2, 1}) {
+        const uint32_t bit = selector == 2 ? 2u : 1u;
+        for (int channel = 0; channel < static_cast<int>(feature.controls.size()); ++channel)
+            if ((feature.controls[channel] & bit) != 0)
+                controls.push_back({feature.id, channel, selector, 0});
+    }
+    if (controls.empty()) reject("The playback Feature Unit advertises no volume or mute controls.");
+    return controls;
+}
+
+std::vector<GainControl> make_gain_plan(const Format& format, double volume_db) {
+    if (!std::isfinite(volume_db) || volume_db <= -128.0 || volume_db > 0.0)
+        reject("Diagnostic USB hardware gain must be finite, greater than -128 dB and at most 0 dB.");
+    const double units = volume_db * 256.0;
+    if (std::abs(units - std::round(units)) > 1e-6)
+        reject("USB hardware gain must be an exact multiple of 1/256 dB.");
+    auto plan = enumerate_gain_controls(format);
+    const auto& feature = format.feature;
+    const bool master_volume = (feature.controls[0] & 2u) != 0;
+    if (!master_volume && (feature.controls.size() != 3 ||
+        (feature.controls[1] & 2u) == 0 || (feature.controls[2] & 2u) == 0))
+        reject("Controlled playback requires master volume or both left and right channel volumes.");
+    const int requested = static_cast<int>(std::llround(units));
+    for (auto& control : plan)
+        if (control.selector == 2)
+            control.target = master_volume && control.channel != 0 ? 0 : requested;
+    return plan;
 }
 
 std::string descriptor_hex(const std::vector<uint8_t>& data) {

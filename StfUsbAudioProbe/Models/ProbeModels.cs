@@ -10,7 +10,8 @@ public enum PlaybackSelection { A, B, Both }
 
 public sealed record ProbeRequest(UsbCandidate? DeviceA, UsbCandidate? DeviceB,
     PlaybackSelection Selection, int ChannelMaskA, int ChannelMaskB,
-    double LevelDbfs, int DurationMilliseconds, bool BenchAcknowledged)
+    double LevelDbfs, int DurationMilliseconds, bool BenchAcknowledged,
+    bool ControlHardwareGain = false)
 {
     public IReadOnlyList<ToneTarget> GetTargets()
     {

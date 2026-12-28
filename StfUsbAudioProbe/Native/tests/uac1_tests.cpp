@@ -38,6 +38,50 @@ int main() {
         check(f.control_interface == 0 && f.stream_interface == 1 && f.alternate_setting == 1, "Interface discovery");
         check(f.out_endpoint == 1 && f.feedback_endpoint == 0x81 && f.max_packet_bytes == 588, "Endpoint discovery");
         check(f.rate_control, "Frequency control discovery");
+        check(f.terminal_link == 1 && f.feature.id == 2 && f.feature.source_id == 1 &&
+              f.feature.controls == std::vector<uint32_t>({3,0,0}),
+              "Synthetic playback topology preserves advertised Feature Unit controls");
+        const auto photo = select_format(fixtures::cobalt_photo_device(),
+                                         fixtures::cobalt_photo_configuration(),2);
+        check(photo.terminal_link == 9 && photo.feature.id == 5 && photo.feature.source_id == 9 &&
+              photo.feature.controls == std::vector<uint32_t>({3}),
+              "Actual Cobalt photo discovers IT9 -> master-only FU5 -> OT2");
+        const auto photo_plan = make_gain_plan(photo,0.0);
+        check(photo_plan.size() == 2 && photo_plan[0].unit == 5 && photo_plan[0].channel == 0 &&
+              photo_plan[0].selector == 2 && photo_plan[0].target == 0 &&
+              photo_plan[1].unit == 5 && photo_plan[1].channel == 0 &&
+              photo_plan[1].selector == 1 && photo_plan[1].target == 0,
+              "Master-only gain plan sets volume before unmute without inventing channel controls");
+        const auto missing_feature = select_format(device,fixtures::configuration_without_feature(),2);
+        check(missing_feature.bits == 24 && missing_feature.feature.id == 0 &&
+              !missing_feature.feature_error.empty(),
+              "Missing gain topology preserves supported streaming with explicit metadata");
+        rejected([&]{make_gain_plan(missing_feature,0.0);},
+                 "Controlled gain refuses an undiscovered Feature Unit");
+        auto bad_feature = fixtures::cobalt_photo_configuration();
+        bad_feature[fixtures::find(bad_feature,0x24,6)+5] = 0;
+        const auto malformed_feature = select_format(fixtures::cobalt_photo_device(),bad_feature,2);
+        check(malformed_feature.bits == 24 && malformed_feature.feature.id == 0 &&
+              !malformed_feature.feature_error.empty(),
+              "Malformed gain metadata does not discard an otherwise valid streaming format");
+        rejected([&]{make_gain_plan(malformed_feature,0.0);},
+                 "Controlled gain refuses malformed gain metadata");
+        auto gain_format = f;
+        gain_format.feature.controls = {1};
+        const auto mute_only = enumerate_gain_controls(gain_format);
+        check(mute_only.size() == 1 && mute_only[0].channel == 0 && mute_only[0].selector == 1,
+              "Inherited snapshot can enumerate a mute-only Feature Unit");
+        rejected([&]{make_gain_plan(gain_format,0.0);},"Controlled gain requires advertised volume");
+        gain_format.feature.controls = {0,2,2};
+        const auto stereo_gain = make_gain_plan(gain_format,-0.5);
+        check(stereo_gain.size() == 2 && stereo_gain[0].channel == 1 && stereo_gain[1].channel == 2 &&
+              stereo_gain[0].selector == 2 && stereo_gain[1].selector == 2 &&
+              stereo_gain[0].target == -128 && stereo_gain[1].target == -128,
+              "Per-channel-only gain plan addresses exactly the advertised stereo controls");
+        rejected([&]{make_gain_plan(photo,0.5);},"Controlled gain never requests amplification");
+        rejected([&]{make_gain_plan(photo,-128.0);},"Do not treat the USB silence sentinel as a finite target");
+        rejected([&]{make_gain_plan(photo,-1.0/1024);},"Require exact 1/256 dB target representation");
+        rejected([&]{make_gain_plan(photo,std::numeric_limits<double>::quiet_NaN());},"Reject nonfinite hardware gain");
         check(select_format(fixtures::device(0x85), config, 2).pid == 0x85, "Cobalt IDs");
         auto modified = config;
         const auto out = fixtures::find(modified, 5, 1);

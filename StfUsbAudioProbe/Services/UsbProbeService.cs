@@ -30,6 +30,8 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
     private string _status = "Connect the DragonFlys, then refresh devices.";
     private string _statusA = "A: idle";
     private string _statusB = "B: idle";
+    private string _hardwareStatusA = "A: not read yet";
+    private string _hardwareStatusB = "B: not read yet";
     private IReadOnlyList<UsbCandidate> _devices = Array.Empty<UsbCandidate>();
 
     public event Action? Changed;
@@ -38,6 +40,8 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
     public string Status => _status;
     public string StatusA => _statusA;
     public string StatusB => _statusB;
+    public string HardwareStatusA => _hardwareStatusA;
+    public string HardwareStatusB => _hardwareStatusB;
     public IReadOnlyList<UsbCandidate> Devices => _devices;
     public string Report => _report.Snapshot();
 
@@ -63,7 +67,7 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
             $"process={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; " +
             $"pointerBits={IntPtr.Size * 8}");
         _report.Add($"Firmware fingerprint: {Build.Fingerprint}");
-        _report.Add("Digital levels are peak sine amplitude in dBFS, not dB HL or SPL. Hardware volume is not forced. " +
+        _report.Add("Digital levels are peak sine amplitude in dBFS, not dB HL or SPL. Hardware gain/mute are inherited unless the temporary hardware-gain option is selected. " +
             "Bench measurements only; no transducers worn. The two DACs do not share a sample clock.");
         LogRoutingSetting();
     }
@@ -113,9 +117,15 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
         Watch(targets.Select(x => x.Device.DeviceName));
         _statusA = "A: idle";
         _statusB = "B: idle";
+        _hardwareStatusA = targets.Any(x => x.Slot == "A") ? "A: waiting for playback setup" : "A: not selected in this test";
+        _hardwareStatusB = targets.Any(x => x.Slot == "B") ? "B: waiting for playback setup" : "B: not selected in this test";
         _report.Add($"TEST BEGIN: {request.Selection}; rate=48000 Hz; level=" +
             $"{request.LevelDbfs.ToString("F1", CultureInfo.InvariantCulture)} dBFS; " +
-            $"duration={request.DurationMilliseconds} ms. Separate device clocks; start is not sample-synchronous.");
+            $"duration={request.DurationMilliseconds} ms; " +
+            (request.ControlHardwareGain
+                ? "hardware_mode=controlled; hardware_target=0 dB; mute=off; restore_original_controls=true. "
+                : "hardware_mode=inherited; hardware_gain_and_mute=unchanged. ") +
+            "Separate device clocks; start is not sample-synchronous.");
 
         // Complete BOTH permission dialogs and descriptor probes before starting
         // either device. Native start/stop alone owns all interface claims.
@@ -143,7 +153,8 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
                     _report.Add($"Starting {target.Slot}: {Describe(target.Device)}; " +
                         $"frequency={target.FrequencyHz} Hz; channel_mask={target.ChannelMask}.");
                     handle = await Task.Run(() => NativeUsb.Start(fd, target.FrequencyHz,
-                        request.LevelDbfs, target.ChannelMask, request.DurationMilliseconds)).ConfigureAwait(false);
+                        request.LevelDbfs, target.ChannelMask, request.DurationMilliseconds,
+                        request.ControlHardwareGain)).ConfigureAwait(false);
                     // Track the handle before any later operation can fail.
                     _sessions.Add(new Session(target, handle));
                 }
@@ -272,7 +283,7 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
         {
             throw new InvalidOperationException(
                 "The probe's native USB library (libdualusb.so) could not be loaded or is outdated. " +
-                "Rebuild and reinstall StfUsbAudioProbe. No USB stream was started. " +
+                "Run Native/build-native.ps1 (or build-native.sh), then rebuild and reinstall StfUsbAudioProbe. No USB stream was started. " +
                 "The diagnostic log includes the library path, process architecture, and original error.", ex);
         }
         _report.Add("Native USB library load check passed.");
@@ -332,6 +343,7 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
                         var status = NativeUsb.GetStatus(session.Handle);
                         session.LastStatus = status;
                         SetSlot(session.Target.Slot, $"{session.Target.Slot}: {status.Display}");
+                        SetHardwareStatus(session, status, afterCleanup: false);
                         if (ticks % 4 == 0 || status.Failed || status.Finished)
                             _report.Add($"Status {session.Target.Slot}: {status.Json}");
                         if (status.Failed)
@@ -401,6 +413,8 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
         {
             string detail = session.LastStatus?.Display ?? "no final counters";
             SetSlot(session.Target.Slot, $"{session.Target.Slot}: stopped · {detail}");
+            if (session.LastStatus != null)
+                SetHardwareStatus(session, session.LastStatus, afterCleanup: true);
         }
         _sessions.Clear();
         lock (_stateSync)
@@ -478,6 +492,20 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
         else _statusB = text;
     }
 
+    private void SetHardwareStatus(Session session, NativeSnapshot status, bool afterCleanup)
+    {
+        string text = $"{session.Target.Slot} [{session.Target.Device.DeviceName}]: {status.HardwareAtStart}";
+        if (afterCleanup)
+            text += " " + status.HardwareRestoration;
+        if (session.Target.Slot == "A") _hardwareStatusA = text;
+        else _hardwareStatusB = text;
+        if (!session.HardwareStartLogged)
+        {
+            _report.Add($"Hardware settings at test start {session.Target.Slot} [{session.Target.Device.DeviceName}]: {status.HardwareAtStart}");
+            session.HardwareStartLogged = true;
+        }
+    }
+
     private void Notify() => Changed?.Invoke();
 
     public async ValueTask DisposeAsync()
@@ -502,6 +530,7 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
         public IntPtr Handle => _handle;
         public IntPtr TakeHandle() => Interlocked.Exchange(ref _handle, IntPtr.Zero);
         public NativeSnapshot? LastStatus { get; set; }
+        public bool HardwareStartLogged { get; set; }
     }
 
     private sealed class UsbConnectionReceiver : BroadcastReceiver

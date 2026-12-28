@@ -15,6 +15,13 @@ constexpr int kPacketFrames = 8; // Eight 1 ms packets per output URB.
 constexpr int kOutputUrbs = 8;   // About 64 ms of queued output.
 constexpr int kFeedbackUrbs = 4;
 
+struct FeatureUnit {
+    int id = 0;
+    int source_id = 0;
+    // Element 0 is master; elements 1/2, when present, are left/right.
+    std::vector<uint32_t> controls;
+};
+
 struct Format {
     int vid = 0;
     int pid = 0;
@@ -32,6 +39,11 @@ struct Format {
     int feedback_packet_bytes = 0;
     int feedback_interval = 0;
     bool rate_control = false;
+    int terminal_link = 0;
+    FeatureUnit feature;
+    // Gain metadata is optional for inherited playback. An unsupported graph
+    // is reported here without changing selection of the existing PCM stream.
+    std::string feature_error;
     int frame_bytes() const { return channels * subframe_bytes; }
 };
 
@@ -42,6 +54,21 @@ Format select_format(const std::vector<uint8_t>& device,
                      int speed, int rate = kSampleRate);
 std::string descriptor_hex(const std::vector<uint8_t>& data);
 std::string json_escape(const std::string& value);
+
+struct GainControl {
+    int unit = 0;
+    int channel = 0;
+    int selector = 0; // 1=mute, 2=volume
+    int target = 0;   // mute byte or signed 1/256 dB volume
+};
+
+// Enumerate only controls actually advertised on the verified playback path.
+// Volume controls precede mute controls. This does not require volume support.
+std::vector<GainControl> enumerate_gain_controls(const Format& format);
+// Controlled tests require master volume or both channel volumes. The requested
+// finite gain must be <=0 dB; 0x8000 is reserved for inherited silence, not a
+// finite requested level. Channel volumes become unity when master gain exists.
+std::vector<GainControl> make_gain_plan(const Format& format, double volume_db);
 
 class PacketClock {
 public:

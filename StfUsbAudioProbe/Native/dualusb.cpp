@@ -17,8 +17,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <locale>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -124,6 +126,7 @@ Description inspect(int fd, int rate, Description* raw = nullptr) {
 std::string format_fields(const Description& d) {
     const auto& f = d.format;
     std::ostringstream s;
+    s.imbue(std::locale::classic());
     s << "\"vid\":" << f.vid << ",\"pid\":" << f.pid
       << ",\"speed\":" << d.speed << ",\"rate\":" << f.rate
       << ",\"configuration\":" << f.configuration
@@ -135,7 +138,15 @@ std::string format_fields(const Description& d) {
       << ",\"feedback_endpoint\":" << f.feedback_endpoint
       << ",\"max_packet_bytes\":" << f.max_packet_bytes
       << ",\"feedback_packet_bytes\":" << f.feedback_packet_bytes
-      << ",\"rate_control\":" << (f.rate_control ? "true" : "false");
+      << ",\"rate_control\":" << (f.rate_control ? "true" : "false")
+      << ",\"terminal_link\":" << f.terminal_link
+      << ",\"feature_unit_id\":" << f.feature.id
+      << ",\"feature_controls\":[";
+    for (size_t i = 0; i < f.feature.controls.size(); ++i) {
+        if (i != 0) s << ',';
+        s << f.feature.controls[i];
+    }
+    s << "],\"feature_error\":" << json_escape(f.feature_error);
     return s.str();
 }
 
@@ -170,14 +181,27 @@ struct Slot {
 
 enum class State { Running, Stopping, Completed, Error };
 
+struct SavedControl {
+    GainControl control;
+    // Keep exact unsigned wire values, including the UAC1 0x8000 silence code.
+    std::optional<int> original, minimum, maximum, resolution, readback;
+    bool changed = false;
+    std::string read_error;
+};
+
+int volume_units(int raw) {
+    return (raw & 0x8000) != 0 ? raw - 65536 : raw;
+}
+
 class Session {
 public:
     Session(int source_fd, const Description& description, int frequency, double dbfs,
-            int channel_mask, int duration_ms)
+            int channel_mask, int duration_ms, bool control_hardware_gain, double hardware_db)
         : description_(description), packet_clock_(description.format.max_packet_bytes /
                                                    description.format.frame_bytes()),
           tone_(description.format, frequency, dbfs, channel_mask, duration_ms),
-          duration_ms_(duration_ms) {
+          duration_ms_(duration_ms), control_hardware_gain_(control_hardware_gain),
+          hardware_db_(hardware_db) {
         fd_ = ::fcntl(source_fd, F_DUPFD_CLOEXEC, 0);
         if (fd_ < 0) throw std::runtime_error(os_error("Duplicate USB file descriptor"));
         try {
@@ -196,8 +220,6 @@ public:
 
     ~Session() {
         finish();
-        // A constructor/configuration failure has not launched any URBs.
-        if (fd_ >= 0) cleanup();
         // All Slot allocations survive worker cleanup and final fd close. This
         // also covers a worker failure before managed code closes the original.
     }
@@ -229,7 +251,14 @@ public:
         } else {
             setup_notes_ = "Descriptor does not advertise endpoint sample-frequency control; using its advertised 48000 Hz format. ";
         }
-        setup_notes_ += "Hardware volume/mute are inherited and not modified; successful USB packets do not establish acoustic output level.";
+        // Alternate-setting/rate changes can reset controls on a device. Take
+        // the snapshot and apply any explicitly requested test gain only after
+        // those changes, while both interfaces are owned and before any URBs.
+        configure_hardware();
+        setup_notes_ += control_hardware_gain_
+            ? "Hardware gain/mute set with exact readback for this test; saved controls will be restored on orderly stop. "
+            : "Hardware volume/mute are inherited and not modified. ";
+        setup_notes_ += "Hardware diagnostics are setup snapshots, not live readings; successful USB packets do not establish acoustic output level.";
     }
 
     void launch() {
@@ -242,6 +271,14 @@ public:
     void finish() {
         request_stop();
         if (worker_.joinable()) worker_.join();
+        // Also cover configuration/thread-creation failures, when no worker
+        // exists to restore temporarily changed hardware controls.
+        if (fd_ >= 0) cleanup();
+    }
+
+    std::string setup_cleanup_warning() const {
+        std::lock_guard<std::mutex> guard(message_mutex_);
+        return cleanup_warning_;
     }
 
     std::string status() const {
@@ -257,7 +294,12 @@ public:
         }
         const auto now_ms = elapsed_ms_.load(std::memory_order_relaxed);
         const double feedback = feedback_samples_.load(std::memory_order_relaxed);
+        // Read completion first: its release publishes both the result and
+        // attempted=true, preventing an inconsistent false/succeeded snapshot.
+        const bool restore_complete = gain_restore_complete_.load(std::memory_order_acquire);
+        const bool restore_attempted = gain_restore_attempted_.load(std::memory_order_relaxed);
         std::ostringstream s;
+        s.imbue(std::locale::classic());
         s << std::setprecision(12)
           << "{\"state\":" << json_escape(label)
           << ",\"running\":" << ((state == State::Running || state == State::Stopping) ? "true" : "false")
@@ -275,6 +317,13 @@ public:
           << ",\"zero_packets\":" << zero_packets_.load()
           << ",\"cleanup_warning\":" << json_escape(warning)
           << ",\"notes\":" << json_escape(setup_notes_)
+          << ",\"hardware\":{" << hardware_snapshot_
+          << ",\"restore_attempted\":" << (restore_attempted ? "true" : "false")
+          << ",\"restore_succeeded\":";
+        if (restore_complete)
+            s << (gain_restore_succeeded_.load(std::memory_order_relaxed) ? "true" : "false");
+        else s << "null";
+        s << '}'
           << ',' << format_fields(description_) << '}';
         return s.str();
     }
@@ -312,6 +361,231 @@ private:
             throw std::runtime_error(os_error("USBDEVFS_SETINTERFACE interface=" +
                 std::to_string(request.interface) + " alternate=" + std::to_string(alternate) +
                 " max_packet=" + std::to_string(description_.format.max_packet_bytes)));
+    }
+
+    int read_gain_control(const GainControl& gain, int request) {
+        std::array<uint8_t, 2> data{};
+        const int length = gain.selector == 1 ? 1 : 2;
+        const uint16_t value = static_cast<uint16_t>((gain.selector << 8) | gain.channel);
+        const uint16_t index = static_cast<uint16_t>((gain.unit << 8) | description_.format.control_interface);
+        const int result = control(fd_, 0xa1, static_cast<uint8_t>(request), value, index,
+                                   data.data(), static_cast<uint16_t>(length), 250);
+        const std::string label = "UAC1 Feature Unit GET (unit=" + std::to_string(gain.unit) +
+            ", channel=" + std::to_string(gain.channel) + ", selector=" + std::to_string(gain.selector) +
+            ", request=" + std::to_string(request) + ")";
+        if (result < 0) throw std::runtime_error(os_error(label));
+        if (result != length) throw std::runtime_error(label + " returned a short control value.");
+        if (length == 1) {
+            if (data[0] > 1) throw std::runtime_error(label + " returned an invalid mute state.");
+            return data[0];
+        }
+        return data[0] | (static_cast<int>(data[1]) << 8);
+    }
+
+    void write_gain_control(const GainControl& gain, int raw_value) {
+        const uint16_t raw = static_cast<uint16_t>(raw_value);
+        std::array<uint8_t, 2> data{{static_cast<uint8_t>(raw), static_cast<uint8_t>(raw >> 8)}};
+        const int length = gain.selector == 1 ? 1 : 2;
+        const uint16_t value = static_cast<uint16_t>((gain.selector << 8) | gain.channel);
+        const uint16_t index = static_cast<uint16_t>((gain.unit << 8) | description_.format.control_interface);
+        const int result = control(fd_, 0x21, 1, value, index,
+                                   data.data(), static_cast<uint16_t>(length), 250);
+        const std::string label = "UAC1 Feature Unit SET_CUR (unit=" + std::to_string(gain.unit) +
+            ", channel=" + std::to_string(gain.channel) + ", selector=" + std::to_string(gain.selector) + ")";
+        if (result < 0) throw std::runtime_error(os_error(label));
+        if (result != length) throw std::runtime_error(label + " returned a short control result.");
+    }
+
+    void gain_read_problem(SavedControl& saved, const std::string& message) {
+        // Bound repeated control errors so diagnostics stay within the managed
+        // status buffer even when several GET requests fail with long hints.
+        auto append = [&](std::string& destination, size_t limit) {
+            if (destination.size() >= limit) return;
+            if (!destination.empty()) destination += " ";
+            const size_t available = limit - destination.size();
+            if (message.size() <= available) destination += message;
+            else if (available > 3) destination += message.substr(0, available - 3) + "...";
+        };
+        append(saved.read_error, 512);
+        append(hardware_read_error_, 1536);
+    }
+
+    std::string hardware_snapshot() const {
+        std::ostringstream s;
+        s.imbue(std::locale::classic());
+        s << std::setprecision(12)
+          << "\"mode\":" << json_escape(control_hardware_gain_ ? "controlled" : "inherited")
+          << ",\"snapshot_stage\":\"setup_before_streaming\",\"requested_db\":";
+        if (control_hardware_gain_) s << hardware_db_; else s << "null";
+        s << ",\"feature_unit_id\":" << description_.format.feature.id
+          << ",\"read_error\":" << json_escape(hardware_read_error_)
+          << ",\"verified\":" << (hardware_verified_ ? "true" : "false")
+          << ",\"controls\":[";
+        auto raw_field = [&](const char* key, const std::optional<int>& value) {
+            s << ",\"" << key << "\":";
+            if (value) s << *value; else s << "null";
+        };
+        auto db_field = [&](const char* key, const std::optional<int>& value) {
+            s << ",\"" << key << "\":";
+            if (value && *value != 0x8000) s << volume_units(*value) / 256.0;
+            else s << "null";
+        };
+        auto bool_field = [&](const char* key, const std::optional<int>& value, int true_value) {
+            s << ",\"" << key << "\":";
+            if (value) s << (*value == true_value ? "true" : "false"); else s << "null";
+        };
+        for (size_t i = 0; i < saved_controls_.size(); ++i) {
+            if (i != 0) s << ',';
+            const auto& saved = saved_controls_[i];
+            const bool volume = saved.control.selector == 2;
+            const std::optional<int> applied = saved.changed
+                ? std::optional<int>(static_cast<uint16_t>(saved.control.target)) : std::nullopt;
+            s << "{\"unit\":" << saved.control.unit << ",\"channel\":" << saved.control.channel
+              << ",\"selector\":" << saved.control.selector
+              << ",\"kind\":" << json_escape(volume ? "volume" : "mute");
+            raw_field("original_raw", saved.original);
+            raw_field("applied_raw", applied);
+            raw_field("readback_raw", saved.readback);
+            if (volume) {
+                db_field("original_db", saved.original);
+                bool_field("original_silent", saved.original, 0x8000);
+                db_field("applied_db", applied);
+                db_field("readback_db", saved.readback);
+                raw_field("minimum_raw", saved.minimum);
+                db_field("minimum_db", saved.minimum);
+                raw_field("maximum_raw", saved.maximum);
+                db_field("maximum_db", saved.maximum);
+                raw_field("resolution_raw", saved.resolution);
+                db_field("resolution_db", saved.resolution);
+            } else {
+                bool_field("original_mute", saved.original, 1);
+                bool_field("applied_mute", applied, 1);
+                bool_field("readback_mute", saved.readback, 1);
+            }
+            s << ",\"read_error\":" << json_escape(saved.read_error) << '}';
+        }
+        s << ']';
+        return s.str();
+    }
+
+    void configure_hardware() {
+        std::vector<GainControl> plan;
+        try {
+            plan = control_hardware_gain_ ? make_gain_plan(description_.format, hardware_db_)
+                                          : enumerate_gain_controls(description_.format);
+        } catch (const std::runtime_error& e) {
+            if (control_hardware_gain_) throw;
+            hardware_read_error_ = e.what();
+            hardware_snapshot_ = hardware_snapshot();
+            return;
+        }
+        saved_controls_.reserve(plan.size());
+        for (const auto& gain : plan) {
+            SavedControl saved;
+            saved.control = gain;
+            auto read = [&](int request, std::optional<int>& value) {
+                try { value = read_gain_control(gain, request); }
+                catch (const std::runtime_error& e) { gain_read_problem(saved, e.what()); }
+            };
+            read(0x81, saved.original);
+            if (gain.selector == 2) {
+                read(0x82, saved.minimum);
+                read(0x83, saved.maximum);
+                read(0x84, saved.resolution);
+                if (saved.minimum && saved.maximum && saved.resolution &&
+                    (*saved.minimum == 0x8000 || *saved.maximum == 0x8000 ||
+                     volume_units(*saved.minimum) > volume_units(*saved.maximum) ||
+                     volume_units(*saved.resolution) <= 0))
+                    gain_read_problem(saved, "Invalid UAC1 hardware-volume bounds or resolution for channel " +
+                        std::to_string(gain.channel) + ".");
+            }
+            saved_controls_.push_back(std::move(saved));
+        }
+        if (control_hardware_gain_) {
+            // Snapshot every original raw control and all volume bounds before
+            // the first write. A missing/invalid value aborts without mutation.
+            if (!hardware_read_error_.empty())
+                throw std::runtime_error("Unable to establish USB hardware gain: " + hardware_read_error_);
+            for (const auto& saved : saved_controls_) {
+                if (saved.control.selector != 2) continue;
+                if (saved.control.target < volume_units(*saved.minimum) ||
+                    saved.control.target > volume_units(*saved.maximum))
+                    throw std::runtime_error("Requested USB hardware gain is outside the DAC's reported range for channel " +
+                        std::to_string(saved.control.channel) + ".");
+            }
+            // Plan ordering is volume first, then mute. No sample is queued
+            // until every write has exact GET_CUR readback. Never choose MAX.
+            for (auto& saved : saved_controls_) {
+                saved.changed = true; // A failed SET may still have had effects.
+                write_gain_control(saved.control, saved.control.target);
+                saved.readback = read_gain_control(saved.control, 0x81);
+                if (*saved.readback != static_cast<uint16_t>(saved.control.target))
+                    throw std::runtime_error("USB hardware gain/mute readback did not match the requested value; "
+                        "the device may round to its reported resolution. Playback has not started.");
+            }
+            // Confirm the complete final state once more after the last mute
+            // write, so a later setup control cannot silently undo an earlier
+            // value that was already verified.
+            for (auto& saved : saved_controls_) {
+                saved.readback = read_gain_control(saved.control, 0x81);
+                if (*saved.readback != static_cast<uint16_t>(saved.control.target))
+                    throw std::runtime_error("USB hardware gain/mute changed during final setup readback. Playback has not started.");
+            }
+            hardware_verified_ = true;
+        }
+        // Immutable after launch: the status/ISO paths never perform control
+        // I/O or read the saved_controls_ entries that cleanup will mutate.
+        hardware_snapshot_ = hardware_snapshot();
+    }
+
+    void restore_hardware() noexcept {
+        const bool changed = std::any_of(saved_controls_.begin(), saved_controls_.end(),
+            [](const SavedControl& saved) { return saved.changed; });
+        if (!changed) return;
+        gain_restore_attempted_.store(true);
+        bool restored = true;
+        const bool control_owned = std::any_of(claims_.begin(), claims_.end(), [this](const Claim& c) {
+            return c.owned && c.interface == static_cast<unsigned int>(description_.format.control_interface);
+        });
+        for (auto it = saved_controls_.rbegin(); it != saved_controls_.rend(); ++it) {
+            if (!it->changed) continue;
+            if (!control_owned) {
+                restored = false;
+                try { warning("Saved USB hardware gain/mute restoration is unconfirmed because AudioControl interface ownership was lost."); } catch (...) {}
+                break;
+            }
+            try {
+                write_gain_control(it->control, *it->original);
+                if (read_gain_control(it->control, 0x81) != *it->original)
+                    throw std::runtime_error("Restored USB hardware control did not match its saved raw value.");
+                it->changed = false;
+            } catch (const std::exception& e) {
+                restored = false;
+                try { warning(std::string("Restore hardware gain/mute: ") + e.what()); } catch (...) {}
+            } catch (...) {
+                restored = false;
+                try { warning("Unexpected error restoring saved USB hardware gain/mute."); } catch (...) {}
+            }
+        }
+        if (control_owned) {
+            // Confirm all saved controls after the last restore write, including
+            // controls left untouched by a partially failed setup. A later SET
+            // must not silently undo an earlier restored value.
+            for (const auto& saved : saved_controls_) {
+                try {
+                    if (!saved.original || read_gain_control(saved.control, 0x81) != *saved.original)
+                        throw std::runtime_error("Final restore readback differs from the saved raw USB control.");
+                } catch (const std::exception& e) {
+                    restored = false;
+                    try { warning(std::string("Restore hardware gain/mute: ") + e.what()); } catch (...) {}
+                } catch (...) {
+                    restored = false;
+                    try { warning("Unexpected error verifying final hardware gain/mute restoration."); } catch (...) {}
+                }
+            }
+        }
+        gain_restore_succeeded_.store(restored, std::memory_order_relaxed);
+        gain_restore_complete_.store(true, std::memory_order_release);
     }
 
     void prepare(Slot& slot) {
@@ -366,8 +640,16 @@ private:
 
     void warning(const std::string& message) {
         std::lock_guard<std::mutex> guard(message_mutex_);
+        // Keep the final JSON report usable even if many cancellation/control
+        // requests fail together. Restoration success also has its own field.
+        constexpr size_t limit = 4096;
+        if (cleanup_warning_.size() >= limit) return;
         if (!cleanup_warning_.empty()) cleanup_warning_ += " ";
         cleanup_warning_ += message;
+        if (cleanup_warning_.size() > limit) {
+            cleanup_warning_.resize(limit - 3);
+            cleanup_warning_ += "...";
+        }
     }
 
     void run() noexcept {
@@ -546,6 +828,10 @@ private:
             }
             alternate_active_ = false;
         }
+        // All output URBs have been cancelled/reaped and the streaming
+        // alternate is disabled. Restore only while our AC claim is retained;
+        // a preceding emergency release is reported, never implicitly undone.
+        restore_hardware();
         release_claims();
         reap_cleanup(100);
         // Reattach only after both AS and AC are released: snd-usb-audio's
@@ -572,6 +858,15 @@ private:
     PacketClock packet_clock_;
     Tone tone_;
     int duration_ms_;
+    bool control_hardware_gain_;
+    double hardware_db_;
+    bool hardware_verified_ = false;
+    std::vector<SavedControl> saved_controls_;
+    std::string hardware_read_error_;
+    std::string hardware_snapshot_;
+    std::atomic<bool> gain_restore_attempted_{false};
+    std::atomic<bool> gain_restore_complete_{false};
+    std::atomic<bool> gain_restore_succeeded_{false};
     bool alternate_active_ = false;
     std::vector<Claim> claims_;
     std::vector<std::unique_ptr<Slot>> slots_;
@@ -618,23 +913,56 @@ int du_probe(int fd, char* json, int capacity) {
 
 int du_start(int fd, int rate, int frequency, double dbfs, int channel_mask,
              int duration_ms, void** handle, char* error, int capacity) {
+    return du_start_with_gain(fd, rate, frequency, dbfs, channel_mask, duration_ms,
+                             0, 0.0, handle, error, capacity);
+}
+
+int du_start_with_gain(int fd, int rate, int frequency, double digital_dbfs,
+                      int channel_mask, int duration_ms, int control_hardware_gain,
+                      double hardware_db, void** handle, char* error, int capacity) {
     if (handle) *handle = nullptr;
+    std::unique_ptr<dualusb::Session> session;
+    auto failure = [&](std::string message) {
+        if (session) {
+            try {
+                session->finish();
+                const auto warning = session->setup_cleanup_warning();
+                if (!warning.empty()) {
+                    message += " Cleanup warning: " + warning.substr(0, 1536);
+                    if (warning.size() > 1536) message += "...";
+                }
+            } catch (const std::exception& e) {
+                message += std::string(" Cleanup could not be confirmed: ") + e.what();
+            } catch (...) {
+                message += " Cleanup could not be confirmed after failed native start.";
+            }
+        }
+        dualusb::copy_text(message, error, capacity);
+        return -1;
+    };
     try {
         if (!handle) throw std::runtime_error("A native handle output is required.");
+        if (control_hardware_gain != 0 && control_hardware_gain != 1)
+            throw std::runtime_error("USB hardware-gain mode must be 0 (inherited) or 1 (controlled).");
+        if (control_hardware_gain == 1 && (!std::isfinite(hardware_db) || hardware_db <= -128.0 || hardware_db > 0.0))
+            throw std::runtime_error("Diagnostic USB hardware gain must be finite, greater than -128 dB and at most 0 dB.");
         const auto description = dualusb::inspect(fd, rate);
-        auto session = std::make_unique<dualusb::Session>(fd, description, frequency, dbfs, channel_mask, duration_ms);
+        session = std::make_unique<dualusb::Session>(fd, description, frequency, digital_dbfs,
+            channel_mask, duration_ms, control_hardware_gain == 1, hardware_db);
         session->configure(); // No URBs have been submitted if this throws.
         session->launch();    // After this succeeds, the handle remains valid even on worker error.
         *handle = session.release();
         dualusb::copy_text("", error, capacity);
         return 0;
     } catch (const std::exception& e) {
-        dualusb::copy_text(e.what(), error, capacity);
-        return -1;
+        return failure(e.what());
     } catch (...) {
-        dualusb::copy_text("Unexpected native exception starting USB audio.", error, capacity);
-        return -1;
+        return failure("Unexpected native exception starting USB audio.");
     }
+}
+
+int du_gain_api_version(void) {
+    return 1;
 }
 
 int du_status(void* handle, char* json, int capacity) {
@@ -671,7 +999,27 @@ void du_stop(void* handle) {
 }
 
 const char* du_version(void) {
-    return "dualusb 1.0; UAC1 full-speed; usbfs; 48000 Hz; Android arm64";
+#define DU_STRINGIFY_IMPL(value) #value
+#define DU_STRINGIFY(value) DU_STRINGIFY_IMPL(value)
+#if defined(__ANDROID_API__)
+#define DU_PLATFORM_VERSION "Android API " DU_STRINGIFY(__ANDROID_API__)
+#else
+#define DU_PLATFORM_VERSION "host test"
+#endif
+#if defined(__aarch64__)
+#define DU_ARCH "arm64-v8a"
+#elif defined(__arm__)
+#define DU_ARCH "armeabi-v7a"
+#elif defined(__x86_64__)
+#define DU_ARCH "x86_64"
+#else
+#define DU_ARCH "other architecture"
+#endif
+    return "dualusb 1.1; gain-api=1; UAC1 full-speed; usbfs; 48000 Hz; " DU_PLATFORM_VERSION "; " DU_ARCH;
+#undef DU_ARCH
+#undef DU_PLATFORM_VERSION
+#undef DU_STRINGIFY
+#undef DU_STRINGIFY_IMPL
 }
 
 } // extern C

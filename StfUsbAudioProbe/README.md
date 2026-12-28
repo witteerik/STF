@@ -13,7 +13,7 @@ This is an experimental transport and waveform test. It is not a calibrated audi
 | Managed target | .NET 10, `net10.0-android36.0` |
 | Minimum Android version | Android 12 / API 31 |
 | Processors | 32-bit ARM / `android-arm` and 64-bit ARM / `android-arm64`; both included by default |
-| App version | 0.2.1 (build 3) |
+| App version | 0.3.0 (build 4) |
 | MAUI Controls package | 10.0.110 |
 | USB vendor | AudioQuest, `0x21B4` / decimal 8628 |
 | DragonFly Black | Product `0x0083` / decimal 131 |
@@ -25,6 +25,7 @@ This is an experimental transport and waveform test. It is not a calibrated audi
 | Signals | A: 500 Hz; B: 1000 Hz |
 | Channel choices | Left, right, or both channels independently for each DAC |
 | Level | Default −60 dBFS; UI and native validation restrict the range to −90…−30 dBFS |
+| Hardware volume/mute | Read during playback setup; inherited by default, with an explicit temporary 0 dB/unmute option |
 | Duration | UI choices 5, 10, 20, or 30 seconds; default 10 seconds |
 | Native libraries | `Platforms/Android/native-libs/android-31/{armeabi-v7a,arm64-v8a}/libdualusb.so` |
 
@@ -36,7 +37,77 @@ Device selection uses the physical USB path and device identity, not just the mo
 
 The parser deliberately rejects unrecognized devices, unsupported formats, and ambiguous descriptors. This is not a general-purpose UAC2/UAC3 driver. A future revision or different DAC may require a descriptor-based extension even if its product name looks familiar.
 
-## Visual Studio deployment fix in 0.2.1
+## Hardware-volume diagnostic in 0.3.0
+
+Earlier probe versions left DAC hardware volume and mute unchanged without reading
+them. A valid USB stream could therefore be inaudible if the inherited DAC setting
+was muted or heavily attenuated. The digital level in the app is separate from
+these hardware controls. For example, a -60 dBFS digital sine plus -40 dB of DAC
+attenuation is nominally 100 dB below the corresponding full-scale output; an
+active hardware mute suppresses it regardless of those level settings.
+
+Version 0.3.0 reads the descriptor-advertised UAC1 Feature Unit controls after it
+has claimed the normal audio interfaces and configured the stream, but before
+submitting audio. The report retains original mute/volume, raw wire values,
+available volume limits/resolution, and any read errors. The hardware card shows
+the settings **at the last test start**, not a continuously polled current value.
+The USB volume value `0x8000` is labelled as silence; unavailable readings remain
+unavailable rather than being presented as 0 dB or unmuted.
+
+The default mode still leaves all hardware controls unchanged. If a control read
+is unavailable, that diagnostic is recorded without preventing inherited-mode
+playback. No control request is added to descriptor-only **Inspect descriptors**:
+even a USB interface-recipient GET request can require interface ownership.
+
+The new unchecked option is **Temporarily set DAC hardware gain to 0 dB and
+unmute**. When selected, the probe saves every relevant original control, checks
+the reported volume bounds and resolution, requires 0 dB to be within the reported
+range, applies volume before unmuting, and requires exact readback before that
+device streams. Only controls
+advertised on the selected playback path are addressed. Unsupported topology,
+unreadable original state, or unconfirmed setup prevents that controlled test.
+
+On normal stop and error cleanup, modified controls are restored and read back
+while the probe still owns the control interface. Restoration failures are
+reported, including failed setup rollback. A device unplug or lost interface can
+make restoration impossible. The probe does not reacquire a released interface to
+override a new owner. These settings are setup snapshots; no volume request is
+inserted into the isochronous audio loop or the status-polling path.
+
+Use the app's **Stop** button or let the test finish to exercise orderly cleanup.
+Force-stopping the process, including terminating it from the debugger, cannot
+guarantee restoration of the saved hardware settings.
+
+**Rebuild the native libraries for this update.** The new app requires gain API 1
+and reports an explicit rebuild/reinstall error if it finds an older native
+library. No compiled native library is included in this patch.
+
+### Comparing inherited and controlled playback
+
+1. Keep the existing digital level at **-60 dBFS**, duration at **10 seconds**, and
+   the temporary hardware-gain option unchecked. Run **A only**, then **B only**.
+2. Read the hardware card and save the complete report. Note mute, volume/silence,
+   transfer counts, feedback updates, and errors for each device.
+3. Check **Temporarily set DAC hardware gain to 0 dB and unmute** and repeat the
+   single-device tests with the same digital level. The report should show the
+   original values and the verified applied 0 dB/unmuted state separately.
+4. If the single-device tests succeed, test **Both A and B** in the same mode.
+5. After stopping, check the restoration result. Hardware readback and successful
+   transfers do not substitute for checking the intended analogue output.
+
+A blue DragonFly LED indicates 48 kHz; it does not establish output level or
+confirm successful sustained transfers. Silence that remains with verified
+0 dB/unmuted setup needs the complete transport report and analogue-output check.
+The brief sound reported during debugger shutdown is a clue, but by itself does
+not identify a particular mute, volume, or USB transfer failure.
+
+References: [AudioQuest's DragonFly FAQ](https://www.audioquest.com/products/dragonfly-cobalt)
+documents the LED sample-rate colours and host-controlled DAC volume.
+[USB Audio Class 1.0, section 5.2.2.4](https://www.usb.org/sites/default/files/audio10.pdf)
+defines the Feature Unit requests, mute state, signed 1/256 dB volume values,
+and the special `0x8000` silence value.
+
+## Earlier Visual Studio deployment fix in 0.2.1
 
 Version 0.2.0 could compile and install successfully from Visual Studio, then fail
 with `System.DllNotFoundException: dualusb` on the first native call. The native
@@ -50,9 +121,9 @@ validation did not catch the problem.
 
 Version 0.2.1 declares the selected libraries during project evaluation and runs
 the native-file validation in packaging-only invocations too. It retains API 31
-as the minimum and supports both ARM ABIs. The C++ source and native build scripts
-are unchanged: existing API 31 libraries from the previous source build can be
-reused. No replacement binary is supplied.
+as the minimum and supports both ARM ABIs. In that 0.2.1 update, the C++ source and
+native build scripts were unchanged, so existing API 31 libraries could be reused.
+Version 0.3.0 adds native functions and requires a new native build.
 
 **Inspect descriptors** and **Start test** now check that the native library loads
 before requesting USB access. A successful check is logged as
@@ -64,11 +135,11 @@ only; it does not prevent loading a library directly from an APK.
 
 ## Apply the patch
 
-The Visual Studio native-packaging source patch was prepared against:
+The hardware-gain diagnostic source patch was prepared against:
 
 ```text
 branch: feature/android-usb-player
-commit: d010a416d2c6617b41cb3e795145f97629933dec
+commit: e3e641e9c7d55505e516b7ab5a18564a7ca1876a
 ```
 
 From the STF repository root, check the patch before applying it. Replace the example filename with the actual downloaded patch:
@@ -76,22 +147,22 @@ From the STF repository root, check the patch before applying it. Replace the ex
 ```powershell
 git status --short
 git branch --show-current
-git apply --check "C:\path\to\STF-UsbProbe-NativePackaging-d010a41.patch"
-git apply "C:\path\to\STF-UsbProbe-NativePackaging-d010a41.patch"
+git apply --check "C:\path\to\STF-UsbProbe-HardwareGain-e3e641e.patch"
+git apply "C:\path\to\STF-UsbProbe-HardwareGain-e3e641e.patch"
 ```
 
 If `--check` reports a conflict, resolve the base/version difference before applying anything. Existing uncommitted STF work need not be discarded. The historical API 36 ARM64 binary remains unchanged in the repository, but the updated project explicitly excludes it from the APK. A missing API 31 library produces a build error with instructions to compile it locally.
 
 ## Build and launch in Visual Studio
 
-1. Apply the patch. Reuse your existing API 31 native libraries if already built; otherwise build them using **Build the native libraries** below. NDK r30 is the version used for native verification.
+1. Apply the patch and rebuild both native libraries using **Build the native libraries** below. Even already generated API 31 libraries must be rebuilt because this update adds native functions. NDK r30 is the version used for native verification.
 2. With Visual Studio closed, delete only `StfUsbAudioProbe/bin` and `StfUsbAudioProbe/obj` to remove previous generated APKs and build state. Keep the native libraries under `Platforms/Android/native-libs/android-31`.
 3. Open `STF.sln` using a Visual Studio installation with .NET 10 MAUI Android support and Android SDK platform 36. You do not need to retarget the project to Android 12 or install SDK platform 31 to build it.
 4. Right-click **StfUsbAudioProbe** and select **Set as Startup Project**.
 5. Choose **Debug** and the Lenovo Android 12 device or the Samsung Android 16 device. Both 32-bit and 64-bit ARM are supported; x86/x64 emulators are not included.
 6. Build and deploy the startup project. Building only this project avoids unrelated STF projects or platform targets.
 
-Managed assemblies are embedded into the APK so the installed diagnostic can also be launched directly from the tablet after deployment. The page subtitle reads **Android 12+** and the diagnostic report records version **0.2.1 (3)**, the device API level, available ABIs, and the actual process architecture/pointer width.
+Managed assemblies are embedded into the APK so the installed diagnostic can also be launched directly from the tablet after deployment. The page subtitle reads **Android 12+** and the diagnostic report records version **0.3.0 (4)**, the device API level, available ABIs, and the actual process architecture/pointer width.
 
 For a command-line build from the repository root:
 
@@ -138,7 +209,7 @@ After this experiment, stop the test, disconnect the DACs, turn **Disable USB au
 
 Both USB permissions and both descriptor probes finish before either stream starts. Start times are still sequential and are not sample-synchronous. **Stop** remains available during preparation and playback. A native error, relevant USB disconnection, the first completed stream, or the application moving into the background stops the pair. Keeping the app in the foreground avoids an intentional background stop.
 
-The −60 dBFS setting describes the **peak amplitude of the generated digital sine**, relative to full-scale PCM. Its RMS level is approximately 3.01 dB lower. Hardware volume/mute inherited from the DAC is not forced to maximum or normalized. Android's ordinary media-volume slider is not used as a calibrated level control. A quiet or silent analogue output therefore needs a hardware-volume/mute investigation as well as a transport check; raising the test level is not proof of correct routing.
+The −60 dBFS setting describes the **peak amplitude of the generated digital sine**, relative to full-scale PCM. Its RMS level is approximately 3.01 dB lower. Hardware gain/mute remain inherited unless the explicit temporary 0 dB/unmute option is selected. Android's ordinary media-volume slider is not used as a calibrated level control. A quiet or silent analogue output therefore needs the hardware-control readback and transport counters as well as an analogue check; raising the digital level is not proof of correct routing.
 
 ## What counts as a useful result?
 
@@ -165,6 +236,16 @@ For complementary logcat output:
 adb logcat -v threadtime -s STF.UsbProbe
 ```
 
+After reproducing a problem, save the complete probe-tag log with:
+
+```powershell
+adb logcat -d -v threadtime -s STF.UsbProbe > usb_probe_full.txt
+```
+
+Do not filter this playback investigation to `dualusb`/`dlopen`: that earlier
+loader filter omits native-load success, transfer counters, hardware snapshots,
+many playback errors, and final stop/cleanup results.
+
 If the process crashes before it can share a report, collect a wider log after reproducing the failure:
 
 ```powershell
@@ -185,13 +266,15 @@ Describe which DACs were connected, the selected A/B paths, the hub, whether sin
 | An unsupported descriptor/format message | Share the complete report. The parser needs the actual descriptors before adding support. It does not assume that any AudioQuest device has the same format as these two models. |
 | No valid feedback or a two-second feedback timeout | The explicit feedback endpoint did not provide usable UAC1 clock information. The driver stops. Descriptor, endpoint, or device-specific behaviour needs investigation. |
 | Packet/short-transfer errors or `ENODEV` | Check the exact native error, power, cable/hub stability, and device disconnection. The pair is stopped when one stream fails. |
-| Counters progress but analogue output is silent | Check the selected L/R channel, cabling, measurement connection, and DAC hardware mute/volume state. Transport success does not prove analogue output. |
+| Counters progress but analogue output is silent | Read the new hardware-at-start snapshot. Compare inherited mode with the explicit temporary 0 dB/unmute test at the same digital level. Preserve the full report if silence remains with verified hardware settings; also check selected L/R channel, cabling, and analogue output. |
 | Cleanup/reattachment warning | The report includes the failing restoration step. Stop the app and unplug/replug the affected devices before the next test or normal STF playback. |
 | Install error `Requires newer sdk version #36 (current version is #31)` | The old APK still requires Android 16. Apply this patch, build the API 31 native libraries, clear the probe's `bin`/`obj`, rebuild, and install the new APK. Keep the compile target at `net10.0-android36.0`. |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | Check `ro.product.cpu.abilist`. Build the default universal ARM APK or select the matching ARM runtime. x86/x64 are not supported. |
 | `DllNotFoundException: dualusb` after deploying version 0.2.0 from Visual Studio | Apply the 0.2.1 packaging fix, clear the probe's `bin`/`obj`, rebuild, and redeploy. The old project could omit the native library during the separate IDE packaging step even when compilation succeeded. Existing API 31 native libraries can be reused. |
 | Native library missing or a load failure with version 0.2.1 | Check the new native-load diagnostic and original exception. If the build inputs are missing, run the native script to create the `android-31` ABI libraries. Rebuild and reinstall the app. A loader error occurs before USB streaming and does not establish a DAC/USB-routing problem. |
 | `EntryPointNotFoundException` / outdated native-library message | Rebuild native code with the supplied script, then rebuild and reinstall the application. Managed code and the native ABI must match. |
+| Controlled hardware setup is rejected | Save the full setup error. The probe requires readable originals, supported descriptor controls, a valid 0 dB setting, and exact readback. It does not silently select maximum gain or ignore an unsupported request. |
+| Original hardware settings could not be restored | The report includes the restoration error. Keep that report; unplug/replug the affected device before another run or returning it to normal Android audio. |
 
 The endpoint's descriptor maximum can influence bandwidth reservation even though the actual 48 kHz audio payload is smaller. A USB 3 hub also does not turn a full-speed DragonFly into a high-speed audio endpoint. Preserve the full report if each DAC works alone but the dual test fails.
 
@@ -217,11 +300,20 @@ Each DAC has its own asynchronous output and feedback queues. Eight output URBs 
 
 Signals have 20 ms raised-cosine onset/offset ramps. Manual stop requests a fade in newly generated samples, so queued audio plays first. Stop normally takes roughly the queue depth plus the fade/drain time; it is not an instantaneous hardware mute. Cancellation and error paths retain URB memory until reaping or final descriptor close makes it safe to release. Interface/alternate-setting restoration is attempted and any warning is included in `du_finish`'s final report.
 
-The normal C ABI is `du_probe`, `du_start`, `du_status`, and `du_finish`. `du_finish` consumes its handle on every return value. The older `du_stop` is retained as emergency cleanup. Managed code serializes lifecycle access so status polling cannot race destruction.
+The app uses `du_probe`, `du_start_with_gain`, `du_status`, and `du_finish`, with
+`du_gain_api_version` checked during preflight. The original `du_start` remains
+available with its original signature and inherited-control behavior.
+`du_finish` consumes its handle on every return value. The older `du_stop` is
+retained as emergency cleanup. Managed code serializes lifecycle access so status
+polling cannot race destruction.
 
 ## Build the native libraries
 
-This is required once for the Android 12-compatible libraries, and again after native source changes. The 0.2.1 packaging fix does not require rebuilding already generated API 31 libraries. The scripts use the NDK's Clang directly, statically include its C++ runtime, and build both ARM ABIs for API 31 with 16 KiB ELF segment alignment. They publish the results only after both compilations succeed. No CMake, Ninja, or Visual C++ solution project is needed for this script-based build.
+**A native rebuild is required for 0.3.0**, including when you already built the
+API 31 libraries for 0.2.x. The scripts use the NDK's Clang directly, statically
+include its C++ runtime, and build both ARM ABIs for API 31 with 16 KiB ELF segment
+alignment. They publish the results only after both compilations succeed. No
+CMake, Ninja, or Visual C++ solution project is needed for this script-based build.
 
 On Windows, from the repository root:
 
@@ -324,6 +416,43 @@ build and for the default universal ARM build:
 
 These checks exercised the SDK's Visual Studio target sequence on Linux; the
 Windows IDE itself and the physical Lenovo were not available for execution.
+
+### Hardware-gain diagnostics (0.3.0)
+
+The following checks passed on 2026-12-28 for the source in this patch:
+
+- Both native host suites passed. Gain tests cover the Cobalt Feature Unit from
+  the supplied descriptor, master-only controls, inherited mute/attenuation,
+  the `0x8000` silence value, unavailable reads, range/resolution errors, exact
+  setup readback, setup-failure rollback, normal stop, unplugging, and failed
+  restoration. A final-readback test also detects a later control write changing
+  a value that was restored earlier.
+- The mocked transport checks require saved originals before a gain write,
+  verified hardware settings before controlled audio submission, and stopped
+  output before restoration. Descriptor inspection and inherited playback are
+  checked to perform no hardware gain/mute writes.
+- Inspection of submitted USBFS output buffers confirmed nonzero 24-bit tone
+  samples, a peak of 8,389 PCM counts at -60 dBFS, correct 500/1000 Hz waveform
+  progression, zero in the unselected channel, and fractional 48/49-frame packet
+  lengths. This was a host-side transport mock, not captured Lenovo USB traffic.
+- The actual managed parser accepted four JSON snapshots generated by the native
+  tests: inherited mute/attenuation, inherited silence, controlled playback, and
+  completed restoration. Additional managed checks cover unavailable readings
+  and restoration failure; unavailable values are not displayed as 0 dB/unmuted.
+- Both final API 31 native libraries compiled with NDK r30. ELF checks confirmed
+  all eight public C ABI exports, the Android API 31 note, system dependencies,
+  and 16 KiB load-segment alignment for ARM32 and ARM64.
+- The full universal Android Debug build and a separate Visual Studio-style
+  `SignAndroidPackage` invocation passed with .NET SDK 10.0.405 and Android
+  workload 36.1.2. The signed APK reports version 0.3.0 (4), minimum API 31 and
+  target API 36. Both packaged native libraries match the final local source
+  builds byte for byte. APK signature verification for API 31 and 16 KiB ZIP
+  alignment checks passed. This exercised the IDE target sequence on Linux;
+  it did not run the Windows Visual Studio interface or the physical tablet.
+
+These checks do not establish the Lenovo's starting hardware mute/volume or
+confirm audible output on that tablet. The inherited/controlled comparison and
+complete report are still required to identify the physical-device failure.
 
 See `Native/PREBUILT.md` for the build paths, flags, and historical binary provenance. The Windows PowerShell script was reviewed but not executed on Windows; the native build and APK validation above were performed on Linux. No APK or newly compiled native library is included in this source patch.
 

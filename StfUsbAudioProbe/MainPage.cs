@@ -19,9 +19,13 @@ public sealed class MainPage : ContentPage
     private readonly Slider _level = new() { Minimum = -90, Maximum = -30, Value = -60 };
     private readonly Label _levelText = Text("−60 dBFS", 20, true);
     private readonly CheckBox _bench = new();
+    private readonly CheckBox _controlHardwareGain = new() { IsChecked = false };
+    private readonly Label _hardwareModeText = Text("Hardware gain and mute are inherited.", 13);
     private readonly Label _status = Text("Connect the DACs and refresh devices.", 14);
     private readonly Label _statusA = Text("A: idle", 13);
     private readonly Label _statusB = Text("B: idle", 13);
+    private readonly Label _hardwareStatusA = Text("A: not read yet", 13);
+    private readonly Label _hardwareStatusB = Text("B: not read yet", 13);
     private readonly ActivityIndicator _activity = new() { Color = Color.FromArgb("#176B8A"), WidthRequest = 24, HeightRequest = 24 };
     private readonly Editor _log = new() { IsReadOnly = true, HeightRequest = 230, FontSize = 11, TextColor = Color.FromArgb("#263445"), BackgroundColor = Color.FromArgb("#F3F6F9") };
     private readonly Button _refresh = Button("Refresh devices");
@@ -44,6 +48,7 @@ public sealed class MainPage : ContentPage
         _stop.TextColor = Colors.White;
         _level.ValueChanged += (_, args) => _levelText.Text = $"{Math.Round(args.NewValue):0} dBFS";
         _bench.CheckedChanged += (_, _) => UpdateUi();
+        _controlHardwareGain.CheckedChanged += (_, _) => UpdateUi();
         _deviceA.SelectedIndexChanged += (_, _) => UpdateUi();
         _deviceB.SelectedIndexChanged += (_, _) => UpdateUi();
         _mode.SelectedIndexChanged += (_, _) => UpdateUi();
@@ -86,9 +91,18 @@ public sealed class MainPage : ContentPage
             Children =
             {
                 Text("Digital signal level", 17, true), _levelText, _level,
-                Text("Peak sine amplitude. This is not a calibrated dB HL or SPL level. Hardware gain is unchanged.", 13)
+                Text("Peak sine amplitude, separate from DAC hardware gain. This is not a calibrated dB HL or SPL level.", 13)
             }
         };
+        var hardwareGainGrid = new Grid
+        {
+            ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) },
+            ColumnSpacing = 8
+        };
+        hardwareGainGrid.Add(_controlHardwareGain, 0, 0);
+        var hardwareGainLabel = Text("Temporarily set DAC hardware gain to 0 dB and unmute", 14, true);
+        hardwareGainLabel.VerticalOptions = LayoutOptions.Center;
+        hardwareGainGrid.Add(hardwareGainLabel, 1, 0);
         var benchGrid = new Grid
         {
             ColumnDefinitions = { new ColumnDefinition(GridLength.Auto), new ColumnDefinition(GridLength.Star) },
@@ -116,12 +130,24 @@ public sealed class MainPage : ContentPage
                 }),
                 TwoColumns(_mode, _duration),
                 Card(levelGroup),
+                Card(new VerticalStackLayout
+                {
+                    Spacing = 6,
+                    Children = { Text("DAC hardware settings", 17, true), hardwareGainGrid, _hardwareModeText,
+                        Text("The digital level above stays separate. With this option selected, the original DAC settings are restored when the test stops; any restoration failure is recorded in the report. Descriptor inspection does not change hardware settings.", 13) }
+                }),
                 benchGrid,
                 Card(new VerticalStackLayout
                 {
                     Spacing = 8,
                     Children = { Text("Live USB transfer counters", 17, true), _statusA, _statusB,
                         Text("Successful transfers do not establish output level or waveform accuracy. Measure both analogue outputs.", 12) }
+                }),
+                Card(new VerticalStackLayout
+                {
+                    Spacing = 6,
+                    Children = { Text("Hardware settings at last test start", 17, true), _hardwareStatusA, _hardwareStatusB,
+                        Text("Read during playback setup, not monitored continuously. Full control values and any read errors are in the report.", 12) }
                 }),
                 _share,
                 Text("Diagnostic log", 17, true),
@@ -160,7 +186,8 @@ public sealed class MainPage : ContentPage
             2 => PlaybackSelection.B,
             _ => PlaybackSelection.Both
         }, ChannelMask(_channelsA), ChannelMask(_channelsB), Math.Round(_level.Value),
-            seconds[Math.Clamp(_duration.SelectedIndex, 0, seconds.Length - 1)] * 1000, _bench.IsChecked);
+            seconds[Math.Clamp(_duration.SelectedIndex, 0, seconds.Length - 1)] * 1000, _bench.IsChecked,
+            _controlHardwareGain.IsChecked);
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -206,6 +233,7 @@ public sealed class MainPage : ContentPage
         _mode.IsEnabled = idle;
         _duration.IsEnabled = idle;
         _level.IsEnabled = idle;
+        _controlHardwareGain.IsEnabled = idle;
         _bench.IsEnabled = idle;
         _start.IsEnabled = idle && _bench.IsChecked && SelectionValid();
         _stop.IsEnabled = _service.IsBusy || _service.IsStreaming;
@@ -214,6 +242,11 @@ public sealed class MainPage : ContentPage
         _status.Text = _service.Status;
         _statusA.Text = _service.StatusA;
         _statusB.Text = _service.StatusB;
+        _hardwareStatusA.Text = _service.HardwareStatusA;
+        _hardwareStatusB.Text = _service.HardwareStatusB;
+        _hardwareModeText.Text = _controlHardwareGain.IsChecked
+            ? "For this test: hardware gain 0 dB and mute off, verified before playback."
+            : "Hardware gain and mute are inherited without changes. Existing attenuation or mute may make the test inaudible.";
         string report = _service.Report;
         string tail = report.Length > 16000 ? "[Earlier entries are included in the shared report.]\n" + report[^16000..] : report;
         if (_log.Text != tail)

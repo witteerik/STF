@@ -1,7 +1,0 @@
-12-28 10:54:16.630 22254 24771 W monodroid-assembly: Shared library 'dualusb' not loaded, p/invoke 'du_probe' may fail
-12-28 10:54:16.634 22254 24771 W monodroid-assembly: Shared library 'dualusb' not loaded, p/invoke 'du_probe' may fail
-12-28 10:54:19.286 22254 24771 I STF.UsbProbe: 2026-12-28 10:54:19.285 +01:00  ERROR: System.DllNotFoundException: dualusb
-12-28 10:54:25.289 22254 24771 W monodroid-assembly: Shared library 'dualusb' not loaded, p/invoke 'du_probe' may fail
-12-28 10:54:27.459 22254 24771 I STF.UsbProbe: 2026-12-28 10:54:27.458 +01:00  ERROR: System.DllNotFoundException: dualusb
-12-28 10:54:37.656 22254 24771 W monodroid-assembly: Shared library 'dualusb' not loaded, p/invoke 'du_probe' may fail
-12-28 10:54:39.958 22254 24771 I STF.UsbProbe: 2026-12-28 10:54:39.958 +01:00  ERROR: System.DllNotFoundException: dualusb
