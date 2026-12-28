@@ -1,8 +1,8 @@
 # STF Dual USB Probe
 
-An independent .NET MAUI bench diagnostic that attempts simultaneous, direct USB audio playback through two AudioQuest DragonFlys on the Samsung Android 16 tablet. Output A generates a 500 Hz sine wave; output B generates a 1000 Hz sine wave. Each DAC has its own USB connection, worker, output queue, and feedback clock.
+An independent .NET MAUI bench diagnostic that attempts simultaneous, direct USB audio playback through two AudioQuest DragonFlys on Android 12 and newer. It can be installed on the Lenovo Android 12 tablet as well as the Samsung Android 16 tablet. Output A generates a 500 Hz sine wave; output B generates a 1000 Hz sine wave. Each DAC has its own USB connection, worker, output queue, and feedback clock.
 
-The project is included in `STF.sln` and has its own application ID, `se.resonic.stf.usbaudioprobe`. It does not reference or replace STF's normal audio player. The native backend is included as both source and a prebuilt ARM64 library, so an ordinary Visual Studio build does **not** require the Android NDK.
+The project is included in `STF.sln` and has its own application ID, `se.resonic.stf.usbaudioprobe`. It does not reference or replace STF's normal audio player. This compatibility update is supplied as source: **build the native libraries once with the Android NDK before building the app**. Subsequent managed-only builds reuse those local libraries. No new compiled `.so` is supplied in this patch.
 
 This is an experimental transport and waveform test. It is not a calibrated audiometer. The application cannot confirm analogue output, acoustic level, or suitability for a bone conductor from successful USB transfers alone.
 
@@ -11,8 +11,9 @@ This is an experimental transport and waveform test. It is not a calibrated audi
 | Item | Implementation |
 | --- | --- |
 | Managed target | .NET 10, `net10.0-android36.0` |
-| Minimum Android version | Android 16 / API 36 |
-| Processor | ARM64 / `android-arm64` only |
+| Minimum Android version | Android 12 / API 31 |
+| Processors | 32-bit ARM / `android-arm` and 64-bit ARM / `android-arm64`; both included by default |
+| App version | 0.2.0 (build 2) |
 | MAUI Controls package | 10.0.110 |
 | USB vendor | AudioQuest, `0x21B4` / decimal 8628 |
 | DragonFly Black | Product `0x0083` / decimal 131 |
@@ -25,7 +26,11 @@ This is an experimental transport and waveform test. It is not a calibrated audi
 | Channel choices | Left, right, or both channels independently for each DAC |
 | Level | Default −60 dBFS; UI and native validation restrict the range to −90…−30 dBFS |
 | Duration | UI choices 5, 10, 20, or 30 seconds; default 10 seconds |
-| Native library | `Platforms/Android/native-libs/arm64-v8a/libdualusb.so` |
+| Native libraries | `Platforms/Android/native-libs/android-31/{armeabi-v7a,arm64-v8a}/libdualusb.so` |
+
+The compile/target SDK remains Android 16. The separate `SupportedOSPlatformVersion` setting supplies the minimum installation version, now API 31. USB attach/detach handling uses the Android 12 APIs on API 31-32 and the newer receiver flag and typed parcelable API on API 33+. Both native libraries are built for API 31, so changing only the manifest or minimum-version property is not sufficient.
+
+Successful installation does not establish that the Lenovo's USB controller and firmware can sustain two simultaneous streams. That is what this probe is intended to investigate. The production STF USB player is not changed by this patch.
 
 Device selection uses the physical USB path and device identity, not just the model name or product ID. Two Cobalts therefore remain two separate choices. The report includes serial numbers after permission has been granted. USB paths can change after reconnection; refresh and check the selections each time.
 
@@ -33,32 +38,34 @@ The parser deliberately rejects unrecognized devices, unsupported formats, and a
 
 ## Apply the patch
 
-The supplied binary Git patch was prepared against:
+The Android 12 source patch was prepared against:
 
 ```text
-branch: feature/android-16
-commit: add8c59129d0e53b10a5d4e1aeb2a34011485e49
+branch: feature/android-usb-player
+commit: d35de81587aaa8cb4d7a044ab09931eb9a0741b5
 ```
 
 From the STF repository root, check the patch before applying it. Replace the example filename with the actual downloaded patch:
 
 ```powershell
 git status --short
-git apply --check --binary "C:\path\to\STF-DualUsbProbe-add8c59.patch"
-git apply --binary "C:\path\to\STF-DualUsbProbe-add8c59.patch"
+git branch --show-current
+git apply --check "C:\path\to\STF-UsbProbe-Android12-d35de81.patch"
+git apply "C:\path\to\STF-UsbProbe-Android12-d35de81.patch"
 ```
 
-Use the complete downloaded patch file. It contains the native `.so` as a Git binary patch; copying only the visible text of a chat response would omit that library. If `--check` reports a conflict, resolve the base/version difference before applying anything. Existing uncommitted STF work need not be discarded.
+If `--check` reports a conflict, resolve the base/version difference before applying anything. Existing uncommitted STF work need not be discarded. The historical API 36 ARM64 binary remains unchanged in the repository, but the updated project explicitly excludes it from the APK. A missing API 31 library produces a build error with instructions to compile it locally.
 
 ## Build and launch in Visual Studio
 
-1. Open `STF.sln` using a Visual Studio installation with .NET 10 MAUI Android support and Android SDK platform 36.
-2. Reload the solution if it was already open when the patch was applied.
-3. Right-click **StfUsbAudioProbe** and select **Set as Startup Project**.
-4. Choose **Debug** and the Samsung Android 16 device. The project already specifies the ARM64 runtime; do not select an x86 emulator or the older Lenovo tablet.
-5. Build and deploy the startup project. Building only this project avoids unrelated STF projects or platform targets.
+1. Apply the patch and build both native libraries using the commands in **Build the native libraries** below. Use your existing NDK installation; NDK r30 is the version used for verification.
+2. With Visual Studio closed, delete only `StfUsbAudioProbe/bin` and `StfUsbAudioProbe/obj` to remove previous API 36-only build outputs.
+3. Open `STF.sln` using a Visual Studio installation with .NET 10 MAUI Android support and Android SDK platform 36. You do not need to retarget the project to Android 12 or install SDK platform 31 to build it.
+4. Right-click **StfUsbAudioProbe** and select **Set as Startup Project**.
+5. Choose **Debug** and the Lenovo Android 12 device or the Samsung Android 16 device. Both 32-bit and 64-bit ARM are supported; x86/x64 emulators are not included.
+6. Build and deploy the startup project. Building only this project avoids unrelated STF projects or platform targets.
 
-The included native library is used automatically. C++ source does not need to be compiled for this first test. Managed assemblies are embedded into the APK so the installed diagnostic can also be launched directly from the tablet after deployment.
+Managed assemblies are embedded into the APK so the installed diagnostic can also be launched directly from the tablet after deployment. The page subtitle now reads **Android 12+** and the diagnostic report records version **0.2.0 (2)**, the device API level, available ABIs, and the actual process architecture/pointer width.
 
 For a command-line build from the repository root:
 
@@ -66,7 +73,18 @@ For a command-line build from the repository root:
 dotnet build .\StfUsbAudioProbe\StfUsbAudioProbe.csproj -f net10.0-android36.0 -c Debug
 ```
 
-Visual Studio is the simplest deployment route. A CLI build's signed APK is placed under the project's `bin/Debug/net10.0-android36.0/android-arm64/` output tree. If installing it manually, use the actual generated APK path with `adb install -r`.
+This command builds a universal ARM APK containing both native ABIs. Visual Studio may select a single ABI for the attached device. An explicit CLI `-r android-arm` or `-r android-arm64` build is also supported and requires the corresponding native library.
+
+Visual Studio is the simplest deployment route. The default CLI build's signed APK is under `StfUsbAudioProbe/bin/Debug/net10.0-android36.0/`; an explicit single-runtime build adds its runtime directory. If installing manually, use the actual generated `*-Signed.apk` path with `adb install -r`.
+
+To check what the connected tablet supports:
+
+```powershell
+adb shell getprop ro.build.version.sdk
+adb shell getprop ro.product.cpu.abilist
+```
+
+For the reported Lenovo installation, the first command should return `31`. An ARM64 CPU can still be paired with a 32-bit Android installation; the reported ABI list, not the CPU's marketing specification, determines what Android can load.
 
 ## Prepare the tablet and DACs
 
@@ -143,7 +161,9 @@ Describe which DACs were connected, the selected A/B paths, the hub, whether sin
 | Packet/short-transfer errors or `ENODEV` | Check the exact native error, power, cable/hub stability, and device disconnection. The pair is stopped when one stream fails. |
 | Counters progress but analogue output is silent | Check the selected L/R channel, cabling, measurement connection, and DAC hardware mute/volume state. Transport success does not prove analogue output. |
 | Cleanup/reattachment warning | The report includes the failing restoration step. Stop the app and unplug/replug the affected devices before the next test or normal STF playback. |
-| Native library missing or `DllNotFoundException` | Apply the complete binary Git patch, verify the ARM64 `.so` is present, and rebuild. This project intentionally does not include x86 or 32-bit Android libraries. |
+| Install error `Requires newer sdk version #36 (current version is #31)` | The old APK still requires Android 16. Apply this patch, build the API 31 native libraries, clear the probe's `bin`/`obj`, rebuild, and install the new APK. Keep the compile target at `net10.0-android36.0`. |
+| `INSTALL_FAILED_NO_MATCHING_ABIS` | Check `ro.product.cpu.abilist`. Build the default universal ARM APK or select the matching ARM runtime. x86/x64 are not supported. |
+| Native library missing or `DllNotFoundException` | Run the updated native script, verify both `android-31` ABI directories contain `libdualusb.so`, then rebuild and reinstall. The historical API 36 binary is deliberately ignored. |
 | `EntryPointNotFoundException` / outdated native-library message | Rebuild native code with the supplied script, then rebuild and reinstall the application. Managed code and the native ABI must match. |
 
 The endpoint's descriptor maximum can influence bandwidth reservation even though the actual 48 kHz audio payload is smaller. A USB 3 hub also does not turn a full-speed DragonFly into a high-speed audio endpoint. Preserve the full report if each DAC works alone but the dual test fails.
@@ -172,21 +192,26 @@ Signals have 20 ms raised-cosine onset/offset ramps. Manual stop requests a fade
 
 The normal C ABI is `du_probe`, `du_start`, `du_status`, and `du_finish`. `du_finish` consumes its handle on every return value. The older `du_stop` is retained as emergency cleanup. Managed code serializes lifecycle access so status polling cannot race destruction.
 
-## Rebuild native code after source changes
+## Build the native libraries
 
-This is optional for the first run. Install an Android NDK that supports API 36, such as r29 or newer. The scripts use the NDK's Clang directly, statically include its C++ runtime, and build ARM64 with 16 KiB ELF segment alignment. They copy the result into the path packaged by the MAUI project.
+This is required once after applying the Android 12 patch, and again after native source changes. The scripts use the NDK's Clang directly, statically include its C++ runtime, and build both ARM ABIs for API 31 with 16 KiB ELF segment alignment. They publish the results only after both compilations succeed. No CMake, Ninja, or Visual C++ solution project is needed for this script-based build.
 
 On Windows, from the repository root:
 
-```powershell
-.\StfUsbAudioProbe\Native\build-native.ps1
-```
-
-The script searches common SDK/NDK locations and `ANDROID_NDK_ROOT` / `ANDROID_NDK_HOME`. To select an installation explicitly, replace the example path with the actual NDK directory:
+Use the `$probeNdk` variable from your earlier native build, or replace it with the path to your actual NDK installation:
 
 ```powershell
-.\StfUsbAudioProbe\Native\build-native.ps1 -AndroidNdkRoot "C:\Android\Sdk\ndk\YOUR_NDK_VERSION"
+& .\StfUsbAudioProbe\Native\build-native.ps1 -AndroidNdkRoot $probeNdk
 ```
+
+If PowerShell says scripts are disabled, the session-only policy used previously is sufficient:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+& .\StfUsbAudioProbe\Native\build-native.ps1 -AndroidNdkRoot $probeNdk
+```
+
+When no NDK argument is supplied, the PowerShell script searches common SDK/NDK locations and `ANDROID_NDK_ROOT` / `ANDROID_NDK_HOME`. An explicitly supplied invalid or empty path fails instead of selecting a different toolchain. NDK r30 is recommended and was used for verification.
 
 On Linux or macOS with an appropriate NDK installation:
 
@@ -194,15 +219,22 @@ On Linux or macOS with an appropriate NDK installation:
 bash StfUsbAudioProbe/Native/build-native.sh "$ANDROID_NDK_ROOT"
 ```
 
-Then rebuild the MAUI application and reinstall it. Rebuilding the native library alone does not replace the copy already installed on the tablet.
+The new files are:
+
+```text
+StfUsbAudioProbe/Platforms/Android/native-libs/android-31/armeabi-v7a/libdualusb.so
+StfUsbAudioProbe/Platforms/Android/native-libs/android-31/arm64-v8a/libdualusb.so
+```
+
+These generated files and the intermediate native outputs are ignored by Git. Then rebuild the MAUI application and reinstall it. Rebuilding a native library alone does not replace the copy already installed on the tablet.
 
 An optional MSBuild property can invoke the script during the MAUI build:
 
 ```powershell
-dotnet build .\StfUsbAudioProbe\StfUsbAudioProbe.csproj -f net10.0-android36.0 -c Debug -p:RebuildUsbProbeNative=true -p:AndroidNdkDirectory="C:\Android\Sdk\ndk\YOUR_NDK_VERSION"
+dotnet build .\StfUsbAudioProbe\StfUsbAudioProbe.csproj -f net10.0-android36.0 -c Debug -p:RebuildUsbProbeNative=true "-p:UsbProbeNdkDirectory=$probeNdk"
 ```
 
-Leave `RebuildUsbProbeNative` unset for ordinary builds using the included `.so`.
+The older `AndroidNdkDirectory` property is also accepted as a fallback. With neither property set, the script can use its environment/discovery behavior. Leave `RebuildUsbProbeNative` unset for ordinary builds using your already compiled API 31 libraries.
 
 ## Run the native host tests
 
@@ -214,27 +246,35 @@ cmake --build /tmp/stf-usb-probe-tests --parallel
 ctest --test-dir /tmp/stf-usb-probe-tests --output-on-failure
 ```
 
-The descriptor/feedback/PCM suite checks valid and malformed descriptors, format/endpoint selection, fractional packet scheduling, feedback rejection, PCM values, silent unselected channels, ramps, and input limits. The mocked transport suite exercises simultaneous contexts, feedback, start/stop, injected failures, descriptor ownership, and final cleanup reporting. These tests cannot reproduce Samsung's actual USB controller, SELinux policy, hub scheduling, or DAC firmware.
+The descriptor/feedback/PCM suite checks valid and malformed descriptors, format/endpoint selection, fractional packet scheduling, feedback rejection, PCM values, silent unselected channels, ramps, and input limits. The mocked transport suite exercises simultaneous contexts, feedback, start/stop, injected failures, descriptor ownership, and final cleanup reporting. These tests cannot reproduce the actual Lenovo/Samsung USB controller, SELinux policy, hub scheduling, or DAC firmware.
 
 ## Validation status
 
-Validation completed on 2026-12-25:
+Build and compatibility validation on 2026-12-28:
 
 - The full Android Debug build succeeded with .NET SDK 10.0.405, with **zero warnings and zero errors**, and produced a signed APK.
-- The APK manifest specifies minimum and target API 36; its packaged native ABI is ARM64 only.
-- The native library inside the APK matches the included prebuilt library byte for byte. Its six C ABI exports and 16 KiB ELF segment alignment were checked; the APK passed `zipalign -c -P 16 4`.
-- Both Linux host test suites passed: descriptor/feedback/PCM validation and the mocked USBFS lifecycle, including two same-model devices, manual stop, missing feedback, short output, unplugging, bandwidth failure, and cleanup.
+- The signed APK manifest specifies minimum API 31 and target API 36, app version 0.2.0 (2), and both `armeabi-v7a` and `arm64-v8a`.
+- The native libraries inside the APK match the locally built API 31 outputs byte for byte; the old API 36 binary is excluded. Both ELF Android API notes are 31. Their six C ABI exports, system-library dependencies, and 16 KiB ELF segment alignment were checked.
+- The signed APK passed `zipalign -c -P 16 4` and `apksigner verify --min-sdk-version 31`.
+- The bash native build and separate CMake cross-builds succeeded for both ABIs with NDK r30 (`30.0.16248370`).
+- Both existing Linux host test suites passed: 58,944 descriptor/feedback/PCM checks and 232 mocked USBFS lifecycle checks, including two same-model devices, manual stop, missing feedback, short output, unplugging, bandwidth failure, and cleanup. Poll-based lifecycle assertion counts can vary between runs.
+- MSBuild native item selection was checked for the default universal build and an explicit ARM32 build. Removing the generated ARM32 library produced the intended build error even with the legacy API 36 binary present.
+- The optional MSBuild native rebuild succeeded from absent generated libraries, using an explicit NDK path, and selected both newly built API 31 outputs for packaging.
 
-See `Native/PREBUILT.md` for the NDK version, build flags, and delivered library/source hashes. The Windows native rebuild script was not executed in this Linux environment; normal Visual Studio builds use the included library.
+See `Native/PREBUILT.md` for the build paths, flags, and historical binary provenance. The Windows PowerShell script was reviewed but not executed on Windows; the native build and APK validation above were performed on Linux. No APK or newly compiled native library is included in this source patch.
 
-Physical installation, simultaneous playback through the Samsung tablet, and analogue measurements with the Black/Cobalt pair have **not** been performed by the code author. The first run is intended to establish those results. Successful compilation and mocked tests do not establish device compatibility.
+The earlier probe was reported working with the Black/Cobalt pair on the Samsung Android 16 tablet. This compatibility build still needs installation and playback testing on the physical Lenovo, plus a Samsung regression run. Successful compilation and mocked tests do not establish simultaneous-stream support on the Lenovo.
 
 ## Notices and references
 
-The included native binary is built from the C++ source in this project with the Android NDK. `Native/PREBUILT.md` records its toolchain, exported ABI, alignment checks, runtime dependencies, and source/binary hashes. NDK runtime/toolchain notices are retained in `ThirdParty/Android-NDK-NOTICE.txt` and `ThirdParty/Android-NDK-NOTICE.toolchain.txt`. Keep those notices with redistributed binaries. No libusb or commercial audio-driver binaries are included.
+The native libraries are built from the C++ source in this project with the Android NDK. `Native/PREBUILT.md` records the source-build procedure and provenance of the excluded historical binary. NDK runtime/toolchain notices are retained in `ThirdParty/Android-NDK-NOTICE.txt` and `ThirdParty/Android-NDK-NOTICE.toolchain.txt`. Keep those notices with redistributed binaries. No libusb or commercial audio-driver binaries are included.
 
 Primary documentation:
 
+- [.NET for Android build properties, including the minimum OS setting](https://learn.microsoft.com/en-us/dotnet/android/building-apps/build-properties).
+- [Android Intent APIs, including the API 33 typed parcelable overload](https://developer.android.com/reference/android/content/Intent).
+- [Android Context APIs, including the API 33 receiver flags](https://developer.android.com/reference/android/content/Context).
+- [Android native ABIs](https://developer.android.com/ndk/guides/abis).
 - [Android USB host APIs and permissions](https://developer.android.com/develop/connectivity/usb/host).
 - [UsbDeviceConnection, including native file-descriptor access](https://developer.android.com/reference/android/hardware/usb/UsbDeviceConnection).
 - [Android USB digital audio and the automatic-routing recommendation](https://source.android.com/docs/core/audio/usb).

@@ -1,35 +1,83 @@
-# Included native library
+# Native library provenance and Android 12 builds
 
-The Git patch includes `Platforms/Android/native-libs/arm64-v8a/libdualusb.so` so a normal .NET MAUI build does not require the Android NDK.
+The Android 12 update is supplied as source. Build the native library locally
+before building the MAUI project; no new native binaries are supplied in the
+patch. Both scripts build these two outputs from the same C++ source:
 
-## Build provenance
+| Android ABI | Compiler target | Published library, relative to `StfUsbAudioProbe` |
+| --- | --- | --- |
+| `arm64-v8a` (64-bit ARM) | `aarch64-linux-android31` | `Platforms/Android/native-libs/android-31/arm64-v8a/libdualusb.so` |
+| `armeabi-v7a` (32-bit ARM) | `armv7a-linux-androideabi31` | `Platforms/Android/native-libs/android-31/armeabi-v7a/libdualusb.so` |
 
-- Source: the C++ files in this project's `Native` directory.
-- Build date: 2026-12-25.
-- Toolchain: official Android NDK r30, revision `30.0.16248370`, Linux x86_64 host.
-- Compiler target: `aarch64-linux-android36`.
-- Build entry point: `bash Native/build-native.sh <NDK-directory>`.
-- C++17, optimization `-O2`, position-independent shared library, static C++ runtime, hidden application symbol visibility, strict compiler warnings.
-- Linker maximum and common page sizes: 16,384 bytes. All ELF `LOAD` segments were verified to have `0x4000` alignment.
-- Runtime dependencies: Android's `liblog.so`, `libm.so`, `libdl.so`, and `libc.so`. A separate `libc++_shared.so` is not required.
-- C ABI exports checked: `du_probe`, `du_start`, `du_status`, `du_finish`, `du_stop`, `du_version`.
+API 31 is the native minimum for both Android 12 and Android 16 installations.
+The MAUI project packages these API 31 paths and requires both ABIs for its
+default universal APK. An explicit `-r android-arm` or `-r android-arm64` build
+requires the selected ABI.
+The scripts also retain build outputs in `Native/out/android-31/<ABI>/`.
 
-The full build flags are in both rebuild scripts. Rebuilding with another toolchain version can produce a different binary hash. The Windows PowerShell rebuild script is supplied but was not executed in this Linux build environment.
+## Build from source
 
-## SHA-256 at delivery
+Use the official Android NDK, preferably r30. No Visual C++ solution project,
+CMake, or Ninja is required by these scripts.
 
-| File | SHA-256 |
-| --- | --- |
-| `Platforms/Android/native-libs/arm64-v8a/libdualusb.so` | `e45d6e3949814324849e70e99a4179f05a19709e99aed3121b93267d1c035c83` |
-| `Native/dualusb.cpp` | `f38d93bc09e8776a68073e20e063d3ca439d8b31444dba5dacaf1d7fcad79fe4` |
-| `Native/dualusb.h` | `6e1d0ae044648ff6ca91e0cd54b0556bfb09a3a92b26b18657f4d2a1b8c192ec` |
-| `Native/uac1.cpp` | `a1848ffc270e5d173db5361c79499b2e1e969d1f768bed03f86df214321d1cad` |
-| `Native/uac1.h` | `08c7fc0492bb5503bbc282674258d55c140b2d0d9ea83e9b94776c749a711bbb` |
-| `Native/build-native.sh` | `9ad02ed4a76fcf7c3ff4e9da3a9f0950f3f90dd6612c60b7c5540699487d6f3d` |
-| `Native/build-native.ps1` | `9e4394970e83d6e770d194cc01fccdf0c63d1b02fa0d4261d1b0650902efb69b` |
+From the repository root in PowerShell, with `$probeNdk` set to the NDK directory:
 
-These hashes identify the delivered build and its source; they do not establish device compatibility. Real streaming must still be tested on the Samsung tablet with both DACs attached.
+```powershell
+& .\StfUsbAudioProbe\Native\build-native.ps1 -AndroidNdkRoot $probeNdk
+```
+
+From the repository root on Linux or macOS:
+
+```bash
+bash StfUsbAudioProbe/Native/build-native.sh /path/to/android-ndk-r30
+```
+
+Both scripts accept `ANDROID_NDK_ROOT` or `ANDROID_NDK_HOME` if no argument is
+supplied. PowerShell additionally searches the normal SDK `ndk` directories.
+An invalid explicitly supplied NDK directory fails immediately; it never falls
+back to a different toolchain. Both ABIs must compile and strip successfully
+before either is copied into the MAUI native-library directory.
+
+The shared build settings are C++17, `-O2`, position-independent code, the static
+C++ runtime, hidden application symbol visibility, strict compiler warnings,
+and a link check for unresolved symbols. Linker maximum and common page sizes
+are both 16,384 bytes. A separate `libc++_shared.so` is not required. The C ABI
+remains `du_probe`, `du_start`, `du_status`, `du_finish`, `du_stop`, and `du_version`.
+The exact compiler and linker flags are recorded in the scripts.
+
+For a manual CMake cross-build, configure each ABI in a separate build directory
+using the NDK's `build/cmake/android.toolchain.cmake`,
+`-DANDROID_PLATFORM=android-31`, `-DANDROID_ABI=arm64-v8a` or
+`-DANDROID_ABI=armeabi-v7a`, and `-DANDROID_STL=c++_static`. CMake builds do not
+copy their output to the MAUI project; the scripts above handle that step.
+
+## Historical API 36 binary
+
+The repository still contains the existing
+`Platforms/Android/native-libs/arm64-v8a/libdualusb.so`. Its Android ELF note
+records API 36 and NDK r30, build `16248370`; it is an ARM64 library.
+Its SHA-256 on the patch's base revision is
+`11f9bc944cb359ce288b397965a1bb01dd726b11690a76cc56494083f0ef8520`.
+
+That file is retained unchanged for provenance. The updated project does **not**
+package it, and the updated scripts do not overwrite it. It is not a substitute
+for either API 31 output. Freshly built binaries can have different hashes across
+NDK versions and host systems; the PowerShell script prints each local hash.
+
+## Validation boundaries
+
+The source uses the NDK's architecture-specific USBFS structures and native
+pointer-sized handles. It does not impose a 64-bit structure layout on a 32-bit
+process. Lowering the API baseline and supplying both ABIs makes it possible to
+test on Android 12; it does not establish that a particular Lenovo USB host
+controller or kernel supports the simultaneous transfers. Verify both DACs on
+the physical tablet. The tone format, feedback handling, and USB transfer
+behavior are unchanged by this compatibility update.
 
 ## Third-party runtime notices
 
-The statically linked C++ runtime and Android toolchain components retain their upstream license terms. The upstream NDK distribution's notice files are included in `ThirdParty/Android-NDK-NOTICE.txt` and `ThirdParty/Android-NDK-NOTICE.toolchain.txt`. The project's existing repository license applies to the new application source.
+The statically linked C++ runtime and Android toolchain components retain their
+upstream license terms. The upstream NDK distribution's notice files are included
+in `ThirdParty/Android-NDK-NOTICE.txt` and
+`ThirdParty/Android-NDK-NOTICE.toolchain.txt`. The project's existing repository
+license applies to the application source.

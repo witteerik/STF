@@ -2,5 +2,6 @@ bin/
 obj/
 Native/out/
 Native/build/
+Platforms/Android/native-libs/android-31/
 Tests/bin/
 Tests/obj/

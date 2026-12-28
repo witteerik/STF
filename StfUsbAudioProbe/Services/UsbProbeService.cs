@@ -48,11 +48,20 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
         _receiver = new UsbConnectionReceiver { Callback = OnUsbConnectionChanged };
         var filter = new IntentFilter(UsbManager.ActionUsbDeviceDetached);
         filter.AddAction(UsbManager.ActionUsbDeviceAttached);
-        _context.RegisterReceiver(_receiver, filter, ReceiverFlags.NotExported);
+        if (System.OperatingSystem.IsAndroidVersionAtLeast(33))
+            _context.RegisterReceiver(_receiver, filter, ReceiverFlags.NotExported);
+        else
+        {
+            // Android 12/12L: these USB attach/detach actions are protected
+            // system broadcasts; the API 33 receiver flags are not available.
+            _context.RegisterReceiver(_receiver, filter);
+        }
         _report.Add("STF USB audio probe. Direct native USBFS; no AudioTrack fallback.");
         _report.Add($"App {AppInfo.Current.VersionString} ({AppInfo.Current.BuildString}); " +
             $"{Build.Manufacturer} {Build.Model}; Android {Build.VERSION.Release}; API {(int)Build.VERSION.SdkInt}; " +
-            $"ABIs={string.Join(",", Build.SupportedAbis ?? Array.Empty<string>())}");
+            $"ABIs={string.Join(",", Build.SupportedAbis ?? Array.Empty<string>())}; " +
+            $"process={System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}; " +
+            $"pointerBits={IntPtr.Size * 8}");
         _report.Add($"Firmware fingerprint: {Build.Fingerprint}");
         _report.Add("Digital levels are peak sine amplitude in dBFS, not dB HL or SPL. Hardware volume is not forced. " +
             "Bench measurements only; no transducers worn. The two DACs do not share a sample clock.");
@@ -478,10 +487,23 @@ public sealed class UsbProbeService : IAsyncDisposable, IDisposable
 
         public override void OnReceive(Context? context, Intent? intent)
         {
-            if (intent?.Action is not { } action)
+            if (intent?.Action is not { } action ||
+                (action != UsbManager.ActionUsbDeviceAttached && action != UsbManager.ActionUsbDeviceDetached))
                 return;
-            using var deviceClass = Java.Lang.Class.FromType(typeof(UsbDevice));
-            var device = intent.GetParcelableExtra(UsbManager.ExtraDevice, deviceClass) as UsbDevice;
+            UsbDevice? device;
+            if (System.OperatingSystem.IsAndroidVersionAtLeast(33))
+            {
+                using var deviceClass = Java.Lang.Class.FromType(typeof(UsbDevice));
+                device = intent.GetParcelableExtra(UsbManager.ExtraDevice, deviceClass) as UsbDevice;
+            }
+            else
+            {
+                // The typed overload was added in API 33. Android 12 must use
+                // the original API, including when a DAC is unplugged mid-test.
+#pragma warning disable CS0618
+                device = intent.GetParcelableExtra(UsbManager.ExtraDevice) as UsbDevice;
+#pragma warning restore CS0618
+            }
             Callback?.Invoke(action, device?.DeviceName);
         }
     }

@@ -75,7 +75,7 @@ public sealed class MainPage : ContentPage
             Children =
             {
                 Text("STF USB audio probe", 26, true),
-                Text("Android 16 · direct USB · 48 kHz", 13),
+                Text("Android 12+ · direct USB · 48 kHz", 13),
                 statusRow
             }
         };
