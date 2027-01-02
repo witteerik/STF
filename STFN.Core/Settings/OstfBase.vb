@@ -29,7 +29,7 @@ Public Class StfBase
     ''' Change this initializer to AndroidUsb to enable the direct USB backend,
     ''' or set the property before InitializeSTF. Existing installations retain AudioTrack.
     ''' </summary>
-    Public Property DefaultAndroidMediaPlayerType As AudioSystemSpecification.MediaPlayerTypes = AudioSystemSpecification.MediaPlayerTypes.AndroidUsb
+    Public Property DefaultAndroidMediaPlayerType As AudioSystemSpecification.MediaPlayerTypes = AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased
 
     'Optimization libraries
     Public Property UseOptimizationLibraries As Boolean = False ' This can be used to determine if C++ libraries should be called, such as the libostfdsp, instead of calling equivalent OSTF functions implemented in the managed (.NET) code.
