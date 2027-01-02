@@ -129,7 +129,7 @@ Namespace SipTest
 
 
 
-        Public Sub PreMixTestTrialSounds(ByRef SelectedTransducer As AudioSystemSpecification,
+        Public Sub PreMixTestTrialSounds(ByRef SelectedTransducers As AudioSystemSpecification,
                                          ByVal MinimumStimulusOnsetTime As Double, ByVal MaximumStimulusOnsetTime As Double,
                                          ByRef SipMeasurementRandomizer As Random, ByVal TrialSoundMaxDuration As Double, ByVal UseBackgroundSpeech As Boolean,
                                          Optional ByVal StopAfter As Integer? = 10, Optional SameRandomSeed As Integer? = Nothing,
@@ -166,7 +166,7 @@ Namespace SipTest
                 End If
 
                 If Trial.Sound Is Nothing Then
-                    Trial.MixSound(SelectedTransducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, FixedMaskerIndices, FixedSpeechIndex)
+                    Trial.MixSound(SelectedTransducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, FixedMaskerIndices, FixedSpeechIndex)
                     MixedCount += 1
 
                     If LogToConsole = True Then
@@ -187,12 +187,12 @@ Namespace SipTest
         End Sub
 
 
-        Public Sub PreMixTestTrialSoundsOnNewTread(ByRef SelectedTransducer As AudioSystemSpecification,
+        Public Sub PreMixTestTrialSoundsOnNewTread(ByRef SelectedTransducers As AudioSystemSpecification,
                                  ByVal MinimumStimulusOnsetTime As Double, ByVal MaximumStimulusOnsetTime As Double,
                                  ByRef SipMeasurementRandomizer As Random, ByVal TrialSoundMaxDuration As Double, ByVal UseBackgroundSpeech As Boolean,
                                  Optional ByVal StopAfter As Integer? = 10, Optional SameRandomSeed As Integer? = Nothing, Optional ByVal FixedMaskerIndices As List(Of Integer) = Nothing)
 
-            Dim NewTestTrialSoundMixClass = New TestTrialSoundMixerOnNewThread(Me, SelectedTransducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech,
+            Dim NewTestTrialSoundMixClass = New TestTrialSoundMixerOnNewThread(Me, SelectedTransducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech,
                                                                                StopAfter, SameRandomSeed, FixedMaskerIndices)
 
 
@@ -202,7 +202,7 @@ Namespace SipTest
         Private Class TestTrialSoundMixerOnNewThread
 
             Public SipMeasurement As SipMeasurement
-            Public SelectedTransducer As AudioSystemSpecification
+            Public SelectedTransducers As AudioSystemSpecification
             Public MinimumStimulusOnsetTime As Double
             Public MaximumStimulusOnsetTime As Double
             Public SipMeasurementRandomizer As Random
@@ -213,14 +213,14 @@ Namespace SipTest
             Public SameRandomSeed As Integer? = Nothing
             Public FixedMaskerIndices As List(Of Integer) = Nothing
 
-            Public Sub New(ByRef SipMeasurement As SipMeasurement, ByRef SelectedTransducer As AudioSystemSpecification,
+            Public Sub New(ByRef SipMeasurement As SipMeasurement, ByRef SelectedTransducers As AudioSystemSpecification,
                                          ByVal MinimumStimulusOnsetTime As Double, ByVal MaximumStimulusOnsetTime As Double,
                                          ByRef SipMeasurementRandomizer As Random, ByVal TrialSoundMaxDuration As Double, ByVal UseBackgroundSpeech As Boolean,
                                          Optional ByVal StopAfter As Integer? = 10,
                            Optional SameRandomSeed As Integer? = Nothing, Optional ByVal FixedMaskerIndices As List(Of Integer) = Nothing)
 
                 Me.SipMeasurement = SipMeasurement
-                Me.SelectedTransducer = SelectedTransducer
+                Me.SelectedTransducers = SelectedTransducers
                 Me.MinimumStimulusOnsetTime = MinimumStimulusOnsetTime
                 Me.MaximumStimulusOnsetTime = MaximumStimulusOnsetTime
                 Me.SipMeasurementRandomizer = SipMeasurementRandomizer
@@ -238,7 +238,7 @@ Namespace SipTest
             End Sub
 
             Public Sub DoWork()
-                SipMeasurement.PreMixTestTrialSounds(SelectedTransducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, StopAfter,
+                SipMeasurement.PreMixTestTrialSounds(SelectedTransducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, StopAfter,
                                                      SameRandomSeed, FixedMaskerIndices)
             End Sub
 

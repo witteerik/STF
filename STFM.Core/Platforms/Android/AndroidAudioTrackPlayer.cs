@@ -28,7 +28,7 @@ namespace STFM
 
             // Getting available devices
             // Getting the AudioSettings from the first available transducer
-            List<AudioSystemSpecification> AllTranducers = Globals.StfBase.AvaliableTransducers;
+            List<AudioSystemSpecification> AllTranducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
             AndroidAudioTrackPlayerSettings currentAudioSettings = null;
             if (AllTranducers.Count > 0)
             {

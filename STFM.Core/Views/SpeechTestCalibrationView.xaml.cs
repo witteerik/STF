@@ -23,7 +23,7 @@ public partial class SpeechTestCalibrationView : ContentView
     private double SelectedLevel;
     private SortedList<string, string> CalibrationFileDescriptions = new SortedList<string, string>();
     private List<Sound> CalibrationSounds = new List<Sound>();
-    private AudioSystemSpecification SelectedTransducer = (AudioSystemSpecification)null;
+    private AudioSystemSpecification SelectedTransducers = (AudioSystemSpecification)null;
     private STFN.Core.Utils.EnumCollection.UserTypes UserType;
 
     private string CalibrationFilesDirectory = "";
@@ -73,7 +73,7 @@ public partial class SpeechTestCalibrationView : ContentView
         }
 
         // Adding events
-        Transducer_ComboBox.SelectedIndexChanged += Transducer_ComboBox_SelectedIndexChanged;
+        Transducers_ComboBox.SelectedIndexChanged += Transducers_ComboBox_SelectedIndexChanged;
         CalibrationSignal_ComboBox.SelectedIndexChanged += CalibrationSignal_ComboBox_SelectedIndexChanged;
         DirectionalSimulationSet_ComboBox.SelectedIndexChanged += DirectionalSimulationSet_ComboBox_SelectedIndexChanged;
         CalibrationLevel_ComboBox.SelectedIndexChanged += CalibrationLevel_ComboBox_SelectedIndexChanged;
@@ -166,21 +166,21 @@ public partial class SpeechTestCalibrationView : ContentView
         var TempWaveFormat = new STFN.Core.Audio.Formats.WaveFormat(48000, 32, 1, Encoding: STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints);
         Globals.StfBase.SoundPlayer.ChangePlayerSettings(null, (int?)TempWaveFormat.SampleRate, TempWaveFormat.BitDepth, TempWaveFormat.Encoding, null, null, STFN.Core.Audio.SoundPlayers.iSoundPlayer.SoundDirections.PlaybackOnly, false, false);
 
-        var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;
+        var LocalAvailableTransducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
         if (LocalAvailableTransducers.Count == 0)
         {
             Messager.MsgBox("Unable to initiate calibration since no sound transducers could be found!", Messager.MsgBoxStyle.Critical, "Calibration");
         }
 
         // Adding transducers to the combobox, and selects the first one
-        SelectedTransducer = null; // Resetting the SelectedTransducer, if set before
-        if (Transducer_ComboBox.ItemsSource != null)
+        SelectedTransducers = null; // Resetting the SelectedTransducers, if set before
+        if (Transducers_ComboBox.ItemsSource != null)
         {
-            Transducer_ComboBox.ItemsSource.Clear();
+            Transducers_ComboBox.ItemsSource.Clear();
         }
-        Transducer_ComboBox.ItemsSource = LocalAvailableTransducers;
-        this.Transducer_ComboBox.SelectedIndex = -1;
-        this.Transducer_ComboBox.SelectedIndex = 0;
+        Transducers_ComboBox.ItemsSource = LocalAvailableTransducers;
+        this.Transducers_ComboBox.SelectedIndex = -1;
+        this.Transducers_ComboBox.SelectedIndex = 0;
 
         // Also adding the text from AudioSystemSpecifications.txt into
         string AudioSystemSpecificationFilePath = STFN.Core.Utils.GeneralIO.NormalizeCrossPlatformPath(System.IO.Path.Combine(Globals.StfBase.MediaRootDirectory, Globals.StfBase.AudioSystemSettingsFile));
@@ -250,28 +250,28 @@ public partial class SpeechTestCalibrationView : ContentView
 
     }
 
-    private void Transducer_ComboBox_SelectedIndexChanged(object sender, EventArgs e)
+    private void Transducers_ComboBox_SelectedIndexChanged(object sender, EventArgs e)
     {
 
         this.SoundSystem_RichTextBox.Text = "";
 
-        SelectedTransducer = (AudioSystemSpecification)this.Transducer_ComboBox.SelectedItem;
+        SelectedTransducers = (AudioSystemSpecification)this.Transducers_ComboBox.SelectedItem;
 
         this.PlaySignal_Button.IsEnabled = false;
-        if (SelectedTransducer == null)
+        if (SelectedTransducers == null)
         {
             return;
         }
 
-        if (SelectedTransducer.CanPlay == true)
+        if (SelectedTransducers.CanPlay == true)
         {
             // (At this stage the sound player will be started, if not already done.)
-            var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
-            var argMixer = SelectedTransducer.Mixer;
+            var argAudioApiSettings = SelectedTransducers.ParentAudioApiSettings;
+            var argMixer = SelectedTransducers.Mixer;
             try
             {
                 Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings, OverlapDuration: 0.3d, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
-                SelectedTransducer.Mixer = argMixer;
+                SelectedTransducers.Mixer = argMixer;
                 this.PlaySignal_Button.IsEnabled = true;
             }
             catch (Exception ex)
@@ -292,14 +292,14 @@ public partial class SpeechTestCalibrationView : ContentView
         }
 
         // Adding description
-        this.SoundSystem_RichTextBox.Text = SelectedTransducer.GetDescriptionString();
+        this.SoundSystem_RichTextBox.Text = SelectedTransducers.GetDescriptionString();
 
         // Adding channels
         //this.SelectedHardWareOutputChannel_ComboBox.Items.Clear();
         //this.SelectedHardWareOutputChannel_Right_ComboBox.Items.Clear();
         List<int> SelectedHardWareOutputChannels = new List<int>();
         List<int> SelectedHardWareOutputChannels_Right = new List<int>();
-        foreach (var c in SelectedTransducer.Mixer.OutputRouting.Keys)
+        foreach (var c in SelectedTransducers.Mixer.OutputRouting.Keys)
         {
             SelectedHardWareOutputChannels.Add(c);
             SelectedHardWareOutputChannels_Right.Add(c);
@@ -323,7 +323,7 @@ public partial class SpeechTestCalibrationView : ContentView
     private void CalibrationSignal_ComboBox_SelectedIndexChanged(object sender, EventArgs e)
     {
 
-        if (SelectedTransducer is null)
+        if (SelectedTransducers is null)
             return;
 
         this.CalibrationSignal_RichTextBox.Text = "";
@@ -359,7 +359,7 @@ public partial class SpeechTestCalibrationView : ContentView
             List<string> AvailableSets = new List<string>();
             if (Globals.StfBase.AllowDirectionalSimulation == true)
             {
-                AvailableSets = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSets(ref SelectedTransducer, (int)SelectedCalibrationSound.WaveFormat.SampleRate);
+                AvailableSets = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSets(ref SelectedTransducers, (int)SelectedCalibrationSound.WaveFormat.SampleRate);
             }
             AvailableSets.Insert(0, NoSimulationString);
             foreach (var Item in AvailableSets)
@@ -393,7 +393,7 @@ public partial class SpeechTestCalibrationView : ContentView
             else
             {
                 // SelectedSoundPropagationType = SoundPropagationTypes.SimulatedSoundField
-                Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet((string)SelectedItem, ref SelectedTransducer, false);
+                Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet((string)SelectedItem, ref SelectedTransducers, false);
                 this.SelectedHardWareOutputChannel_Right_ComboBox.IsEnabled = true;
                 this.RightChannel_Label.IsEnabled = true;
             }
@@ -444,13 +444,13 @@ public partial class SpeechTestCalibrationView : ContentView
         try
         {
 
-            if (SelectedTransducer == null)
+            if (SelectedTransducers == null)
             {
                 Messager.MsgBox("Could not use the selected transducer!", Messager.MsgBoxStyle.Exclamation, "Calibration");
                 return;
             }
 
-            if (SelectedTransducer.CanPlay == true)
+            if (SelectedTransducers.CanPlay == true)
             {
 
                 // Sets the SelectedCalibrationSound 
@@ -476,8 +476,8 @@ public partial class SpeechTestCalibrationView : ContentView
                 }
 
                 // Updates the wave format of the sound player
-                STFN.Core.Audio.SoundScene.DuplexMixer argMixer = SelectedTransducer.Mixer;
-                AudioSettings argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
+                STFN.Core.Audio.SoundScene.DuplexMixer argMixer = SelectedTransducers.Mixer;
+                AudioSettings argAudioApiSettings = SelectedTransducers.ParentAudioApiSettings;
                 Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings, SampleRate: (int?)CalibrationSound.WaveFormat.SampleRate, BitDepth: CalibrationSound.WaveFormat.BitDepth, Encoding: CalibrationSound.WaveFormat.Encoding, Mixer: argMixer);
 
                 // Setting the signal level
@@ -531,20 +531,20 @@ public partial class SpeechTestCalibrationView : ContentView
                     // FilteredSound.WriteWaveFile(IO.Path.Combine(Utils.logFilePath, "CalibSound_PostDirFilter"))
 
                     // Putting the sound in the intended channels
-                    PlaySound = new STFN.Core.Audio.Sound(new STFN.Core.Audio.Formats.WaveFormat((int)FilteredSound.WaveFormat.SampleRate, (int)FilteredSound.WaveFormat.BitDepth, (int)SelectedTransducer.NumberOfApiOutputChannels(), Encoding: FilteredSound.WaveFormat.Encoding));
-                    PlaySound.WaveData.set_SampleData(SelectedTransducer.Mixer.OutputRouting[SelectedHardwareOutputChannel], FilteredSound.WaveData.get_SampleData(1));
-                    PlaySound.WaveData.set_SampleData(SelectedTransducer.Mixer.OutputRouting[SelectedHardwareOutputChannel_Right], FilteredSound.WaveData.get_SampleData(2));
+                    PlaySound = new STFN.Core.Audio.Sound(new STFN.Core.Audio.Formats.WaveFormat((int)FilteredSound.WaveFormat.SampleRate, (int)FilteredSound.WaveFormat.BitDepth, (int)SelectedTransducers.NumberOfApiOutputChannels(), Encoding: FilteredSound.WaveFormat.Encoding));
+                    PlaySound.WaveData.set_SampleData(SelectedTransducers.Mixer.OutputRouting[SelectedHardwareOutputChannel], FilteredSound.WaveData.get_SampleData(1));
+                    PlaySound.WaveData.set_SampleData(SelectedTransducers.Mixer.OutputRouting[SelectedHardwareOutputChannel_Right], FilteredSound.WaveData.get_SampleData(2));
                 }
                 else
                 {
 
                     // Putting the sound in the intended channel
-                    PlaySound = new STFN.Core.Audio.Sound(new STFN.Core.Audio.Formats.WaveFormat((int)CalibrationSound.WaveFormat.SampleRate, (int)CalibrationSound.WaveFormat.BitDepth, (int)SelectedTransducer.NumberOfApiOutputChannels(), Encoding: CalibrationSound.WaveFormat.Encoding));
-                    PlaySound.WaveData.set_SampleData(SelectedTransducer.Mixer.OutputRouting[SelectedHardwareOutputChannel], CalibrationSound.WaveData.get_SampleData(1));
+                    PlaySound = new STFN.Core.Audio.Sound(new STFN.Core.Audio.Formats.WaveFormat((int)CalibrationSound.WaveFormat.SampleRate, (int)CalibrationSound.WaveFormat.BitDepth, (int)SelectedTransducers.NumberOfApiOutputChannels(), Encoding: CalibrationSound.WaveFormat.Encoding));
+                    PlaySound.WaveData.set_SampleData(SelectedTransducers.Mixer.OutputRouting[SelectedHardwareOutputChannel], CalibrationSound.WaveData.get_SampleData(1));
 
-                    //for (int c = 1; c <= SelectedTransducer.Mixer.GetHighestOutputChannel(); c++)
+                    //for (int c = 1; c <= SelectedTransducers.Mixer.GetHighestOutputChannel(); c++)
                     //{
-                    //    if (c == SelectedTransducer.Mixer.OutputRouting[SelectedHardwareOutputChannel])
+                    //    if (c == SelectedTransducers.Mixer.OutputRouting[SelectedHardwareOutputChannel])
                     //    {
                     //        PlaySound.WaveData.set_SampleData(c, CalibrationSound.WaveData.get_SampleData(1));
                     //    }
@@ -754,8 +754,8 @@ TODO! These instructions have not been updated to the latest version!
                 }
                 catch (Exception restoreError)
                 {
-                    SelectedTransducer = null;
-                    Transducer_ComboBox.ItemsSource = null;
+                    SelectedTransducers = null;
+                    Transducers_ComboBox.ItemsSource = null;
                     SelectedHardWareOutputChannel_ComboBox.ItemsSource = null;
                     SelectedHardWareOutputChannel_Right_ComboBox.ItemsSource = null;
                     PlaySignal_Button.IsEnabled = false;
@@ -786,7 +786,7 @@ TODO! These instructions have not been updated to the latest version!
         Globals.StfBase.ClearAudioSpecifications();
         string[] lines = STFN.Core.Utils.StringManipulation.SplitStringByLines(specifications);
         Globals.StfBase.LoadAudioSystemSpecifications(lines, "Audio System Specifications");
-        if (Globals.StfBase.AvaliableTransducers.Count == 0)
+        if (Globals.StfBase.AvaliableAudioSystemSpecifications.Count == 0)
             throw new InvalidOperationException("No transducers could be loaded from these settings.");
 #if ANDROID
         // New settings objects must replace the old player's captured device list.

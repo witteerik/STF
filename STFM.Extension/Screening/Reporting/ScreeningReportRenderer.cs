@@ -230,7 +230,7 @@ public static class ScreeningReportRenderer
             Text(c, $"{data.Quick.Correct} rätt av {data.Quick.TrialCount} genomförda försök", Margin + 170, 199, 11, ink, strong: true);
             Text(c, $"Planerat: {data.Quick.PlannedTrialCount} · Svarstid överskriden: {data.Quick.TimedOutCount}", Margin + 170, 216, 9, muted);
             TextFit(c, "Startlista: " + data.Quick.StartList, Margin + 170, 233, Width - 184, 9, muted);
-            TextFit(c, "Hörtelefon: " + data.Quick.Transducer, Margin + 14, 254, Width - 28, 9, muted);
+            TextFit(c, "Hörtelefon: " + data.Quick.Transducers, Margin + 14, 254, Width - 28, 9, muted);
 
             Section(c, "4", "Automatiserad audiometri", 296);
             string protocol;
@@ -244,7 +244,7 @@ public static class ScreeningReportRenderer
             }
             else protocol = $"{data.Audio.Protocol} · Luftledning · Screeningnivå {data.Audio.ScreeningLevelDbHl} dB HL";
             TextFit(c, protocol, Margin, 317, Width, 9.5f, muted);
-            TextFit(c, "Hörtelefon: " + data.Audio.Transducer, Margin, 332, Width, 9, muted);
+            TextFit(c, "Hörtelefon: " + data.Audio.Transducers, Margin, 332, Width, 9, muted);
             Text(c, "dB HL", Margin, 354, 9, muted);
             Text(c, "Frekvens (Hz)", A4Width - Margin, 354, 9, muted, right: true);
             using (var bridge = new SkiaCanvas { Canvas = c })

@@ -71,7 +71,7 @@ Public Class SipSpeechTest
             SipMeasurementRandomizer = New Random
         End If
 
-        Transducer = Globals.StfBase.AvaliableTransducers(0)
+        Transducers = Globals.StfBase.AvaliableAudioSystemSpecifications(0)
 
         If SignalLocations.Count = 0 Then
             Return New Tuple(Of Boolean, String)(False, "You must select at least one signal sound source!")
@@ -104,8 +104,8 @@ Public Class SipSpeechTest
         If SimulatedSoundField = True Then
             SelectedSoundPropagationType = SoundPropagationTypes.SimulatedSoundField
 
-            Dim AvailableSets = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSets(Transducer)
-            Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(AvailableSets(1), Transducer, PhaseAudiometry)
+            Dim AvailableSets = Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSets(Transducers)
+            Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(AvailableSets(1), Transducers, PhaseAudiometry)
 
         Else
             SelectedSoundPropagationType = SoundPropagationTypes.PointSpeakers
@@ -256,8 +256,8 @@ Public Class SipSpeechTest
 
     Private Sub TryEnableTestStart()
 
-        'If SelectedTransducer.CanPlay = False Then
-        '    'Aborts if the SelectedTransducer cannot be used to play sound
+        'If SelectedTransducers.CanPlay = False Then
+        '    'Aborts if the SelectedTransducers cannot be used to play sound
         '    ShowMessageBox("Unable To play sound Using the selected transducer!", "Sound player Error")
         '    Exit Sub
         'End If
@@ -349,7 +349,7 @@ Public Class SipSpeechTest
         'StartTrialTimer.Interval = Math.Max(1, PretestSoundDuration * 1000)
 
         'Premixing the first 10 sounds 
-        CurrentSipTestMeasurement.PreMixTestTrialSoundsOnNewTread(Transducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, 10)
+        CurrentSipTestMeasurement.PreMixTestTrialSoundsOnNewTread(Transducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, 10)
 
     End Sub
 
@@ -406,7 +406,7 @@ Public Class SipSpeechTest
             MixStopWatch.Restart()
 
             'Creating the mix by calling CreateSoundScene of the current Mixer
-            Dim MixedInitialSound As Sound = Transducer.Mixer.CreateSoundScene(ItemList, False, False, SelectedSoundPropagationType, Transducer.LimiterThreshold)
+            Dim MixedInitialSound As Sound = Transducers.Mixer.CreateSoundScene(ItemList, False, False, SelectedSoundPropagationType, Transducers.LimiterThreshold)
 
             If LogToConsole = True Then Console.WriteLine("Mixed sound in " & MixStopWatch.ElapsedMilliseconds & " ms.")
 
@@ -477,7 +477,7 @@ Public Class SipSpeechTest
 
             If (CurrentSipTestMeasurement.ObservedTrials.Count + 3) Mod 10 = 0 Then
                 'Premixing the next 10 sounds, starting three trials before the next is needed 
-                CurrentSipTestMeasurement.PreMixTestTrialSoundsOnNewTread(Transducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, 10)
+                CurrentSipTestMeasurement.PreMixTestTrialSoundsOnNewTread(Transducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, 10)
             End If
 
             'Waiting for the background thread to finish mixing
@@ -489,7 +489,7 @@ Public Class SipSpeechTest
             End While
 
             'If CurrentSipTrial.Sound Is Nothing Then
-            '    CurrentSipTrial.MixSound(SelectedTransducer, SelectedTestparadigm, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
+            '    CurrentSipTrial.MixSound(SelectedTransducers, SelectedTestparadigm, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
             'End If
 
             'References the sound

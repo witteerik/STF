@@ -46,7 +46,7 @@ public sealed class QuickSipScreeningSession(AudioSystemSpecification transducer
             // Some base-class property setters consult this process-wide object.
             SharedSpeechTestObjects.CurrentSpeechTest = test;
             test.SkipGuiUpdates = true;
-            test.Transducer = transducer;
+            test.Transducers = transducer;
             test.PopulateSoundSourceLocationCandidates();
             test.FixedResponseAlternativeCount = 3;
             var startLists = test.SpeechMaterial.GetAllRelativesAtLevel(SpeechMaterialComponent.LinguisticLevels.List, true, false);

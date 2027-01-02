@@ -68,7 +68,7 @@ public sealed class AndroidUsbAudioPlayer : iSoundPlayer, IStreamingSoundPlayer,
         try
         {
             UsbAudioDevices.RequirePlatform();
-            var transducers = Globals.StfBase.AvaliableTransducers;
+            var transducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
             if (transducers.Count == 0) throw new InvalidOperationException("No transducer is defined in AudioSystemSpecification.txt.");
             var configurations = transducers.Select(t => t.ParentAudioApiSettings as AndroidUsbAudioPlayerSettings
                 ?? throw new InvalidOperationException("The selected transducer does not use AndroidUsb settings.")).Distinct().ToArray();

@@ -136,12 +136,12 @@ public partial class ScreeningAudiometerView : ContentView
         //RetSplList.Add(16000, 56);
 
         var CurrentMixer = Globals.StfBase.SoundPlayer.GetMixer();
-        RightInfoLabel2.Text = CurrentMixer.GetParentTransducerSpecification.Name;
-        RightInfoLabel3.Text = CurrentMixer.GetParentTransducerSpecification.ParentAudioApiSettings.GetSelectedOutputDeviceName();
+        RightInfoLabel2.Text = CurrentMixer.GetParentTransducersSpecification.Name;
+        RightInfoLabel3.Text = CurrentMixer.GetParentTransducersSpecification.ParentAudioApiSettings.GetSelectedOutputDeviceName();
 
-        if (CurrentMixer.GetParentTransducerSpecification.PtaCalibrationGain != null)
+        if (CurrentMixer.GetParentTransducersSpecification.PtaCalibrationGain != null)
         {
-            PureToneCalibrationList = CurrentMixer.GetParentTransducerSpecification.PtaCalibrationGain;
+            PureToneCalibrationList = CurrentMixer.GetParentTransducersSpecification.PtaCalibrationGain;
         }
 
     }
@@ -183,7 +183,7 @@ public partial class ScreeningAudiometerView : ContentView
 
         // Here, to make sure the tone does not get in distorted integer sound formats, we should also add the output channel specific general calibration gain added by the sound player and which we can get from:
         // var CurrentMixer = StfBase.SoundPlayer.GetMixer();
-        // CurrentMixer.GetParentTransducerSpecification.CalibrationGain();
+        // CurrentMixer.GetParentTransducersSpecification.CalibrationGain();
         // Skipping this for now
 
         if (RetSplCorrectedLevel_FS  > -3)
@@ -363,8 +363,8 @@ public partial class ScreeningAudiometerView : ContentView
         }
 
         var CurrentMixer = Globals.StfBase.SoundPlayer.GetMixer();
-        RightInfoLabel2.Text = CurrentMixer.GetParentTransducerSpecification.Name;
-        RightInfoLabel3.Text = CurrentMixer.GetParentTransducerSpecification.ParentAudioApiSettings.GetSelectedOutputDeviceName();
+        RightInfoLabel2.Text = CurrentMixer.GetParentTransducersSpecification.Name;
+        RightInfoLabel3.Text = CurrentMixer.GetParentTransducersSpecification.ParentAudioApiSettings.GetSelectedOutputDeviceName();
 
         // Rotating value
         switch (CurrentSide)

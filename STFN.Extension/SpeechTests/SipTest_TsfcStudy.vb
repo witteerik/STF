@@ -143,7 +143,7 @@ På detta sätt anger du hur säker du är på vilket ord det var. Du kan använ
         CurrentSipTestMeasurement.ExportTrialSoundFiles = False
 
         'Setting SimulatedSoundField to depend on the type of transducer selected
-        If Transducer.IsHeadphones = True Then
+        If Transducers.IsHeadphones = True Then
             'SiP should only be used with simulated sound field in headphones
             SimulatedSoundField = True
         Else
@@ -154,7 +154,7 @@ På detta sätt anger du hur säker du är på vilket ord det var. Du kan använ
         If SimulatedSoundField = True Then
             SelectedSoundPropagationType = SoundPropagationTypes.SimulatedSoundField
 
-            Dim FoundDirSimulator As Boolean = Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(DirectionalSimulationSet, Transducer, False)
+            Dim FoundDirSimulator As Boolean = Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(DirectionalSimulationSet, Transducers, False)
             If FoundDirSimulator = False Then
                 Return New Tuple(Of Boolean, String)(False, "Unable to find the directional simulation set " & DirectionalSimulationSet)
             End If
@@ -442,7 +442,7 @@ På detta sätt anger du hur säker du är på vilket ord det var. Du kan använ
             MixStopWatch.Restart()
 
             'Creating the mix by calling CreateSoundScene of the current Mixer
-            Dim MixedInitialSound As STFN.Core.Audio.Sound = Transducer.Mixer.CreateSoundScene(ItemList, False, False, SelectedSoundPropagationType, Transducer.LimiterThreshold)
+            Dim MixedInitialSound As STFN.Core.Audio.Sound = Transducers.Mixer.CreateSoundScene(ItemList, False, False, SelectedSoundPropagationType, Transducers.LimiterThreshold)
 
             If LogToConsole = True Then Console.WriteLine("Mixed sound in " & MixStopWatch.ElapsedMilliseconds & " ms.")
 
@@ -696,7 +696,7 @@ På detta sätt anger du hur säker du är på vilket ord det var. Du kan använ
         CurrentTestTrial.ResponseAlternativeSpellings.Add(ResponseAlternatives)
 
         'Mixing trial sound
-        DirectCast(CurrentTestTrial, SipTrial).MixSound(Transducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
+        DirectCast(CurrentTestTrial, SipTrial).MixSound(Transducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
 
         'Storing the LinguisticSoundStimulusStartTime and the LinguisticSoundStimulusDuration 
         CurrentTestTrial.LinguisticSoundStimulusStartTime = DirectCast(CurrentTestTrial, SipTrial).TestWordStartTime

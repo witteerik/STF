@@ -259,7 +259,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         set { SharedSpeechTestObjects.CurrentSpeechTest = value; }
     }
 
-    AudioSystemSpecification SelectedTransducer = null;
+    AudioSystemSpecification SelectedTransducers = null;
 
     private string[] availableTests;
 
@@ -310,7 +310,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             }
 
             // Selecting transducer
-            var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;
+            var LocalAvailableTransducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
             if (LocalAvailableTransducers.Count == 0)
             {
                 await Messager.MsgBoxAsync("Unable to start the application since no sound transducers could be found!", Messager.MsgBoxStyle.Critical, "No transducers found");
@@ -612,7 +612,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         if (SpeechTestPicker.SelectedItem is not string name)
         {
             if (CurrentSpeechTest != null)
-                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+                CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
             return;
         }
 
@@ -639,7 +639,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             if (CurrentSpeechTest != null)
             {
                 // Unsubscribing the event that updates the sound player settings when transducer is changed
-                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+                CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
 
                 // Note that if, in the future, different audio formats will exist within the same SpeechMaterial, a SpeechMaterialChanged Event will also have to be implemented.
             }
@@ -661,7 +661,7 @@ public partial class SpeechTestView : ContentView, IDrawable
 
             if (name != "SSQ12")
             {
-                SelectedTransducer ??= Globals.StfBase.AvaliableTransducers.FirstOrDefault(t => t.CanPlay)
+                SelectedTransducers ??= Globals.StfBase.AvaliableAudioSystemSpecifications.FirstOrDefault(t => t.CanPlay)
                     ?? throw new InvalidOperationException("No configured transducer can play on the connected audio device.");
             }
 
@@ -704,7 +704,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                     CurrentTestOptionsView = null;
 
                     // Updating settings needed for the loaded test
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     SetLayoutConfiguration(LayoutConfiguration.Settings_Response);
                     StartTestBtn.IsEnabled = false;
@@ -736,7 +736,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                     CurrentTestOptionsView = null;
 
                     // Updating settings needed for the loaded test
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     SetLayoutConfiguration(LayoutConfiguration.Settings_Response);
                     StartTestBtn.IsEnabled = false;
@@ -768,7 +768,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                     CurrentTestOptionsView = null;
 
                     // Updating settings needed for the loaded test
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     SetLayoutConfiguration(LayoutConfiguration.Settings_Response);
                     StartTestBtn.IsEnabled = false;
@@ -799,7 +799,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                     CurrentTestOptionsView = null;
 
                     // Updating settings needed for the loaded test
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     SetLayoutConfiguration(LayoutConfiguration.Settings_Response);
 
@@ -845,8 +845,8 @@ public partial class SpeechTestView : ContentView, IDrawable
                             if (CurrentSpeechTest != null)
                             {
                                 // Adding the event handler that listens for transducer changes (but unsubscribing first to avoid multiple subscriptions)
-                                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
-                                CurrentSpeechTest.TransducerChanged += UpdateSoundPlayerSettings;
+                                CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
+                                CurrentSpeechTest.TransducersChanged += UpdateSoundPlayerSettings;
                             }
 
                             // Test options
@@ -932,7 +932,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             System.Diagnostics.Debug.WriteLine(ex);
 #endif
             if (CurrentSpeechTest != null)
-                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+                CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
             CloseExtraWindows();
             CurrentSpeechTest = null;
             CurrentTestOptionsView = null;
@@ -972,8 +972,8 @@ public partial class SpeechTestView : ContentView, IDrawable
             //    CurrentSpeechTest = new SpeechAudiometryTest(SelectedSpeechMaterialName);
 
             //    // Adding the event handlar that listens for transducer changes (but unsubscribing first to avoid multiple subscriptions)
-            //            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
-            //CurrentSpeechTest.TransducerChanged += UpdateSoundPlayerSettings;
+            //            CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
+            //CurrentSpeechTest.TransducersChanged += UpdateSoundPlayerSettings;
 
             //    // Testoptions
             //    TestOptionsGrid.Children.Clear();
@@ -1019,18 +1019,18 @@ public partial class SpeechTestView : ContentView, IDrawable
         {
 
             // Getting the selected transducer from the current speech test
-            SelectedTransducer = CurrentSpeechTest.Transducer;
+            SelectedTransducers = CurrentSpeechTest.Transducers;
 
-            if (SelectedTransducer?.CanPlay == true)
+            if (SelectedTransducers?.CanPlay == true)
             {
-                var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
-                var argMixer = SelectedTransducer.Mixer;
+                var argAudioApiSettings = SelectedTransducers.ParentAudioApiSettings;
+                var argMixer = SelectedTransducers.Mixer;
                 var mediaSets = CurrentSpeechTest.AvailableMediasets;
                 if (mediaSets.Count == 0) return false;
                 Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings,
                     mediaSets[0].WaveFileSampleRate, mediaSets[0].WaveFileBitDepth, mediaSets[0].WaveFileEncoding,
                     CurrentSpeechTest.SoundOverlapDuration, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
-                SelectedTransducer.Mixer = argMixer;
+                SelectedTransducers.Mixer = argMixer;
             }
             else
             {
@@ -1042,7 +1042,7 @@ public partial class SpeechTestView : ContentView, IDrawable
         {
 
             // Checking that there are any transducers
-            var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;
+            var LocalAvailableTransducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
             if (LocalAvailableTransducers.Count == 0)
             {
                 Messager.MsgBox("Unable to start the sound player since no sound transducers could be found!", Messager.MsgBoxStyle.Critical, "No transducers found");
@@ -1050,15 +1050,15 @@ public partial class SpeechTestView : ContentView, IDrawable
             }
 
             // Selecting the the first transducer as default
-            SelectedTransducer = LocalAvailableTransducers[0];
-            if (SelectedTransducer.CanPlay == true)
+            SelectedTransducers = LocalAvailableTransducers[0];
+            if (SelectedTransducers.CanPlay == true)
             {
                 // (At this stage the sound player will be started, if not already done.)
-                var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
-                var argMixer = SelectedTransducer.Mixer;
+                var argAudioApiSettings = SelectedTransducers.ParentAudioApiSettings;
+                var argMixer = SelectedTransducers.Mixer;
                 Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1d, argMixer,
                     STFN.Core.Audio.SoundPlayers.iSoundPlayer.SoundDirections.PlaybackOnly, ReOpenStream: true, ReStartStream: true);
-                SelectedTransducer.Mixer = argMixer;
+                SelectedTransducers.Mixer = argMixer;
             }
             else
             {
@@ -1182,7 +1182,7 @@ public partial class SpeechTestView : ContentView, IDrawable
 
                 }
 
-                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+                CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
                 CurrentSpeechTest = null;
                 // HandleTestInitializationResult has already shown the specific reason.
                 if (string.IsNullOrWhiteSpace(testInitializationResponse.Item2))
@@ -1191,7 +1191,7 @@ public partial class SpeechTestView : ContentView, IDrawable
             }
 
             // Unsubsribes from the sound player updates from the change of transducers
-            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
 
             // Setting TestIsInitiated to true to allow starting the test, and block any re-initializations
             TestIsInitiated = true;
@@ -1968,7 +1968,7 @@ public partial class SpeechTestView : ContentView, IDrawable
                 Globals.StfBase.SoundPlayer.FadeOutPlayback();
         });
         if (CurrentSpeechTest != null)
-            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
         TestIsInitiated = false;
         CurrentSpeechTest = null;
         CleanUp(CloseExtraWindows);

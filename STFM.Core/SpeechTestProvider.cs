@@ -293,7 +293,7 @@ namespace STFM
                 case "Quick SiP":
 
                     // Response view
-                    if (CurrentSpeechTest.Transducer.IsHeadphones())
+                    if (CurrentSpeechTest.Transducers.IsHeadphones())
                     {
                         // Using normal mafc response view when presented in headphones
                         return new ResponseView_Mafc();

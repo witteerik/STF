@@ -236,11 +236,11 @@ Public MustInherit Class SpeechTest
     Public ReadOnly Property CurrentlySupportedTransducers As List(Of AudioSystemSpecification)
         Get
             Dim Output = New List(Of AudioSystemSpecification)
-            Dim AllTransducers = Globals.StfBase.AvaliableTransducers
+            Dim AllTransducers = Globals.StfBase.AvaliableAudioSystemSpecifications
 
             'Adding only transducers that can be used with the current sound system.
-            For Each AvailableTransducer In AllTransducers
-                If AvailableTransducer.CanPlay() = True Then Output.Add(AvailableTransducer)
+            For Each AvailableTransducers In AllTransducers
+                If AvailableTransducers.CanPlay() = True Then Output.Add(AvailableTransducers)
             Next
 
             Return Output
@@ -589,7 +589,7 @@ Public MustInherit Class SpeechTest
     Public Property FixedResponseAlternativeCountTitle As String = "Antal svarsalternativ"
 
     <ExludeFromPropertyListing>
-    Public Property TransducerTitle As String = "Ljudgivare"
+    Public Property TransducersTitle As String = "Ljudgivare"
 
     <ExludeFromPropertyListing>
     Public Property LevelsAreIn_dBHLTitle As String = "Ange nivåer i dB HL"
@@ -894,20 +894,20 @@ Public MustInherit Class SpeechTest
     'The location candidates contains information for displaying the sound source locations graphically
     'They can be collected using a call to either
     'BinauralImpulseReponseSet.GetVisualSoundSourceLocations() or
-    'CurrentSpeechTest.Transducer.GetVisualSoundSourceLocations()
+    'CurrentSpeechTest.Transducers.GetVisualSoundSourceLocations()
     'When used in the GUI, these call are implemented automatically in the TestOptionsView, and done when needed.
     'If not used from the GUI, a call to PopulateSoundSourceLocationCandidates is needed
 
     Public Sub PopulateSoundSourceLocationCandidates()
 
-        If Transducer IsNot Nothing Then
+        If Transducers IsNot Nothing Then
 
             If SimulatedSoundField = False Then
 
-                SignalLocationCandidates = Transducer.GetVisualSoundSourceLocations()
-                MaskerLocationCandidates = Transducer.GetVisualSoundSourceLocations()
-                BackgroundNonSpeechLocationCandidates = Transducer.GetVisualSoundSourceLocations()
-                BackgroundSpeechLocationCandidates = Transducer.GetVisualSoundSourceLocations()
+                SignalLocationCandidates = Transducers.GetVisualSoundSourceLocations()
+                MaskerLocationCandidates = Transducers.GetVisualSoundSourceLocations()
+                BackgroundNonSpeechLocationCandidates = Transducers.GetVisualSoundSourceLocations()
+                BackgroundSpeechLocationCandidates = Transducers.GetVisualSoundSourceLocations()
 
             Else
 
@@ -1433,17 +1433,17 @@ Public MustInherit Class SpeechTest
 
 
     ''' <summary>
-    ''' An event that should be listened to by the object that holds the Transducer acctually used for the playback.
+    ''' An event that should be listened to by the object that holds the Transducers acctually used for the playback.
     ''' </summary>
-    Public Event TransducerChanged As EventHandler
+    Public Event TransducersChanged As EventHandler
 
-    Public Property Transducer As AudioSystemSpecification
+    Public Property Transducers As AudioSystemSpecification
         Get
-            Return _Transducer
+            Return _Transducers
         End Get
         Set(value As AudioSystemSpecification)
-            If _Transducer Is value Then Return
-            _Transducer = value
+            If _Transducers Is value Then Return
+            _Transducers = value
 
             ' A picker can clear its selection while its items are being bound.
             If value IsNot Nothing Then
@@ -1453,14 +1453,14 @@ Public MustInherit Class SpeechTest
 
             OnPropertyChanged()
 
-            RaiseEvent TransducerChanged(Me, New EventArgs)
+            RaiseEvent TransducersChanged(Me, New EventArgs)
 
             'Updating titles
             UpdateGUI_dB_Titles()
 
         End Set
     End Property
-    Private _Transducer As AudioSystemSpecification
+    Private _Transducers As AudioSystemSpecification
 
     ''' <summary>
     ''' If True, speech and noise levels should be interpreted as dB HL. If False, speech and noise levels should be interpreted as dB SPL.
@@ -1785,15 +1785,15 @@ Public MustInherit Class SpeechTest
     End Function
 
     ''' <summary>
-    ''' Determines based on the selected MediaSet, Transducer Soundfield simulation and phase audiometry settings if vaontalateral masking can be used
+    ''' Determines based on the selected MediaSet, Transducers Soundfield simulation and phase audiometry settings if vaontalateral masking can be used
     ''' </summary>
     ''' <returns></returns>
     Public Function CanHaveContralateralMasking() As Boolean
         If SpeechMaterial IsNot Nothing Then
             If MediaSet IsNot Nothing Then
                 If MediaSet.ContralateralMaskerAudioItems > 0 Then
-                    If Transducer IsNot Nothing Then
-                        If Transducer.IsHeadphones = True Then
+                    If Transducers IsNot Nothing Then
+                        If Transducers.IsHeadphones = True Then
                             If SimulatedSoundField = False Then
                                 If PhaseAudiometry = False Then
                                     Return True
@@ -1805,8 +1805,8 @@ Public MustInherit Class SpeechTest
             Else
                 If AvailableMediasets.Count > 0 Then
                     If AvailableMediasets(0).ContralateralMaskerAudioItems > 0 Then
-                        If Transducer IsNot Nothing Then
-                            If Transducer.IsHeadphones = True Then
+                        If Transducers IsNot Nothing Then
+                            If Transducers.IsHeadphones = True Then
                                 If SimulatedSoundField = False Then
                                     If PhaseAudiometry = False Then
                                         Return True
@@ -1893,7 +1893,7 @@ Public MustInherit Class SpeechTest
 
         'Determining test ear and stores in the current test trial (This should perhaps be moved outside this function. On the other hand it's good that it's always detemined when sounds are mixed, though all tests need to implement this or call this code)
         Dim CurrentTestEar As Utils.SidesWithBoth = Utils.SidesWithBoth.Both ' Assuming both, and overriding if needed
-        If Transducer.IsHeadphones = True Then
+        If Transducers.IsHeadphones = True Then
             If SimulatedSoundField = False Then
                 Dim HasLeftSideTarget As Boolean = False
                 Dim HasRightSideTarget As Boolean = False
@@ -2034,7 +2034,7 @@ Public MustInherit Class SpeechTest
             Dim ContralateralMaskerLevel_EmCorrected As Double = ContralateralMaskingLevel + MediaSet.EffectiveContralateralMaskingGain
 
             'Ensures that head phones are used
-            If Transducer.IsHeadphones = False Then
+            If Transducers.IsHeadphones = False Then
                 Throw New Exception("Contralateral masking cannot be used without headphone presentation.")
             End If
 
@@ -2103,7 +2103,7 @@ Public MustInherit Class SpeechTest
         End If
 
         'Creating the mix by calling CreateSoundScene of the current Mixer
-        CurrentTestTrial.Sound = Transducer.Mixer.CreateSoundScene(ItemList, UseNominalLevels, LevelsAreIn_dBHL, CurrentSoundPropagationType, Transducer.LimiterThreshold, ExportSounds, CurrentTestTrial.Spelling, ThrowOnError:=True)
+        CurrentTestTrial.Sound = Transducers.Mixer.CreateSoundScene(ItemList, UseNominalLevels, LevelsAreIn_dBHL, CurrentSoundPropagationType, Transducers.LimiterThreshold, ExportSounds, CurrentTestTrial.Spelling, ThrowOnError:=True)
 
         'TODO: Reasonably this method should only store values into the CurrentTestTrial that are derived within this function! Leaving these for now
         CurrentTestTrial.MediaSetName = MediaSet.MediaSetName
@@ -2208,7 +2208,7 @@ Public MustInherit Class SpeechTest
         End If
 
         'Creating the mix by calling CreateSoundScene of the current Mixer
-        Dim OutputSound = Transducer.Mixer.CreateSoundScene(ItemList, UseNominalLevels, LevelsAreIn_dBHL, CurrentSoundPropagationType, Transducer.LimiterThreshold, ExportSounds, "Calibration")
+        Dim OutputSound = Transducers.Mixer.CreateSoundScene(ItemList, UseNominalLevels, LevelsAreIn_dBHL, CurrentSoundPropagationType, Transducers.LimiterThreshold, ExportSounds, "Calibration")
 
         If LevelsAreIn_dBHL = True Then
             Description &= " dB HL"

@@ -166,12 +166,12 @@ public partial class UoAudView : ContentView
 
         // Adding PTA calibration gain values
         var CurrentMixer = Globals.StfBase.SoundPlayer.GetMixer();
-        //RightInfoLabel2.Text = CurrentMixer.GetParentTransducerSpecification.Name;
-        //RightInfoLabel3.Text = CurrentMixer.GetParentTransducerSpecification.ParentAudioApiSettings.GetSelectedOutputDeviceName();
+        //RightInfoLabel2.Text = CurrentMixer.GetParentTransducersSpecification.Name;
+        //RightInfoLabel3.Text = CurrentMixer.GetParentTransducersSpecification.ParentAudioApiSettings.GetSelectedOutputDeviceName();
 
-        if (CurrentMixer.GetParentTransducerSpecification.PtaCalibrationGain != null)
+        if (CurrentMixer.GetParentTransducersSpecification.PtaCalibrationGain != null)
         {
-            PureToneCalibrationList = CurrentMixer.GetParentTransducerSpecification.PtaCalibrationGain;
+            PureToneCalibrationList = CurrentMixer.GetParentTransducersSpecification.PtaCalibrationGain;
         }
 
     }

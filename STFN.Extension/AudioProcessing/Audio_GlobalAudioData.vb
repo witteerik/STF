@@ -20,12 +20,12 @@ Namespace Audio
 
         Public ReferenceSoundIntensityLevel As Double = 10 ^ (-12)
 
-        Public Enum SoundTransducerModes
+        Public Enum SoundTransducersModes
             SoundField
             HeadPhones
         End Enum
 
-        Public CurrentSoundTransducerMode As Audio.SoundTransducerModes = SoundTransducerModes.SoundField
+        Public CurrentSoundTransducersMode As Audio.SoundTransducersModes = SoundTransducersModes.SoundField
 
 
     End Module

@@ -45,7 +45,7 @@
         <Label Text="Select calibration signal output channel:" Grid.Row="10" Grid.RowSpan="1" Grid.Column="0" Grid.ColumnSpan="2" VerticalTextAlignment="Center" Padding="6"></Label>
         <Label x:Name="RightChannel_Label" Text="Select calibration signal output channel (right headphone channel):" Grid.Row="11" Grid.RowSpan="1" Grid.Column="0" Grid.ColumnSpan="2" VerticalTextAlignment="Center" Padding="6"></Label>
 
-        <Picker x:Name="Transducer_ComboBox" Grid.Row="4" Grid.RowSpan="1" Grid.Column="2" Grid.ColumnSpan="2" BackgroundColor="White" ></Picker>
+        <Picker x:Name="Transducers_ComboBox" Grid.Row="4" Grid.RowSpan="1" Grid.Column="2" Grid.ColumnSpan="2" BackgroundColor="White" ></Picker>
         <Picker x:Name="CalibrationSignal_ComboBox" Grid.Row="5" Grid.RowSpan="1" Grid.Column="2" Grid.ColumnSpan="2" BackgroundColor="White"></Picker>
         <Picker x:Name="DirectionalSimulationSet_ComboBox" Grid.Row="6" Grid.RowSpan="1" Grid.Column="2" Grid.ColumnSpan="2" BackgroundColor="White"></Picker>
         <Picker x:Name="SimulatedDistance_ComboBox" Grid.Row="7" Grid.RowSpan="1" Grid.Column="2" Grid.ColumnSpan="2" BackgroundColor="White"></Picker>

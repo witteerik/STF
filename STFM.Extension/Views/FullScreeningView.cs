@@ -302,7 +302,7 @@ public sealed partial class FullScreeningView : ContentView
             transducer = await ScreeningAudioPreparation.PrepareAsync(testCancellation.Token, transducer,
                 requireDiscretePtaCalibration: !ScreeningAudiometryOptions.UseBekesy);
         }
-        catch (ScreeningTransducerSelectionRequiredException selection)
+        catch (ScreeningTransducersSelectionRequiredException selection)
         {
             if (ownerPage is null)
                 throw;
@@ -317,7 +317,7 @@ public sealed partial class FullScreeningView : ContentView
         testCancellation.Token.ThrowIfCancellationRequested();
         if (!foreground || closeRequested)
             throw new OperationCanceledException();
-        ScreeningAudiometryOptions.ValidateSelectedTransducer(transducer);
+        ScreeningAudiometryOptions.ValidateSelectedTransducers(transducer);
         SetStatus($"Ljudenhet: {transducer.Name}");
     }
 

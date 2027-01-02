@@ -366,7 +366,7 @@ Public Class TP50SpeechTest
 
     '    Dim RETSPL_Correction As Double = 0
     '    If LevelsAreIn_dBHL = True Then
-    '        RETSPL_Correction = Transducer.RETSPL_Speech
+    '        RETSPL_Correction = Transducers.RETSPL_Speech
     '    End If
 
     '    'Getting the speech signal

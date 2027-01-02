@@ -507,7 +507,7 @@
                VerticalTextAlignment="Center" 
                    Margin="3"/>
 
-            <Label Text="Transducer:"
+            <Label Text="Transducers:"
                Grid.Row="3" Grid.RowSpan="1"
                Grid.Column="0" Grid.ColumnSpan="1"
                TextColor="White"
@@ -561,7 +561,7 @@
                VerticalTextAlignment="Center" 
                    Margin="3"/>
 
-            <Label Text="Transducer:"
+            <Label Text="Transducers:"
                Grid.Row="3" Grid.RowSpan="1"
                Grid.Column="2" Grid.ColumnSpan="1"
                TextColor="White"

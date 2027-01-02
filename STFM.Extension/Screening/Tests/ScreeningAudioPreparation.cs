@@ -11,7 +11,7 @@ public static class ScreeningAudioPreparation
     public const string QuickSipMaterialName = "The Swedish SiP-test (Quick-SiP)";
 
     public static async Task<AudioSystemSpecification> PrepareAsync(CancellationToken cancellationToken = default,
-        AudioSystemSpecification? requestedTransducer = null, bool requireDiscretePtaCalibration = true)
+        AudioSystemSpecification? requestedTransducers = null, bool requireDiscretePtaCalibration = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!STFM.StfmBase.IsInitialized)
@@ -19,15 +19,15 @@ public static class ScreeningAudioPreparation
         cancellationToken.ThrowIfCancellationRequested();
         if (Globals.StfBase.SoundPlayer is null)
             throw new InvalidOperationException("Ljudspelaren kunde inte förberedas. Kontrollera appens ljudinställningar.");
-        var transducer = requestedTransducer ?? Globals.StfBase.SoundPlayer.GetMixer()?.GetParentTransducerSpecification;
+        var transducer = requestedTransducers ?? Globals.StfBase.SoundPlayer.GetMixer()?.GetParentTransducersSpecification;
         if (transducer is null)
         {
-            var candidates = Globals.StfBase.AvaliableTransducers.Where(item => item.CanPlay && item.IsHeadphones()).ToArray();
-            if (candidates.Length > 1) throw new ScreeningTransducerSelectionRequiredException(candidates);
+            var candidates = Globals.StfBase.AvaliableAudioSystemSpecifications.Where(item => item.CanPlay && item.IsHeadphones()).ToArray();
+            if (candidates.Length > 1) throw new ScreeningTransducersSelectionRequiredException(candidates);
             transducer = candidates.SingleOrDefault()
                 ?? throw new InvalidOperationException("Ingen hörlursutgång är konfigurerad. Kontrollera appens ljudinställningar och anslut den kalibrerade utrustningen.");
         }
-        ValidateTransducer(transducer, requireDiscretePtaCalibration);
+        ValidateTransducers(transducer, requireDiscretePtaCalibration);
         Globals.StfBase.LoadAvailableSpeechMaterialSpecifications();
         if (!Globals.StfBase.AvailableSpeechMaterials.Any(material => material.Name == QuickSipMaterialName))
             throw new InvalidOperationException($"QuickSiP-materialet saknas: {QuickSipMaterialName}. Installera materialet via appens ordinarie inställningar.");
@@ -36,7 +36,7 @@ public static class ScreeningAudioPreparation
         return transducer;
     }
 
-    public static void ValidateTransducer(AudioSystemSpecification transducer, bool requireDiscretePtaCalibration = true)
+    public static void ValidateTransducers(AudioSystemSpecification transducer, bool requireDiscretePtaCalibration = true)
     {
         ArgumentNullException.ThrowIfNull(transducer);
         if (!transducer.CanPlay || transducer.Mixer is null || !transducer.IsHeadphones())
@@ -102,7 +102,7 @@ public static class ScreeningAudioPreparation
     internal static void ConfigurePlayer(AudioSystemSpecification transducer, int sampleRate, int bitDepth,
         WaveFormat.WaveFormatEncodings encoding, double overlapDuration, bool requireDiscretePtaCalibration = true)
     {
-        ValidateTransducer(transducer, requireDiscretePtaCalibration);
+        ValidateTransducers(transducer, requireDiscretePtaCalibration);
         Globals.StfBase.SoundPlayer.ChangePlayerSettings(transducer.ParentAudioApiSettings, sampleRate, bitDepth,
             encoding, overlapDuration, transducer.Mixer,
             STFN.Core.Audio.SoundPlayers.iSoundPlayer.SoundDirections.PlaybackOnly,
@@ -152,7 +152,7 @@ internal sealed class ScreeningAudioLease : IDisposable
 }
 
 
-public sealed class ScreeningTransducerSelectionRequiredException(IReadOnlyList<AudioSystemSpecification> choices)
+public sealed class ScreeningTransducersSelectionRequiredException(IReadOnlyList<AudioSystemSpecification> choices)
     : InvalidOperationException("Välj vilken konfigurerad hörlursutgång som ska användas för screeningen.")
 {
     public IReadOnlyList<AudioSystemSpecification> Choices { get; } = choices;

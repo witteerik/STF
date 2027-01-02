@@ -106,7 +106,7 @@ Public Class AdaptiveSiP_BILD
 
     Public Overrides Function InitializeCurrentTest() As Tuple(Of Boolean, String)
 
-        'Transducer = AvaliableTransducers(0)
+        'Transducers = AvaliableTransducers(0)
 
         CurrentSipTestMeasurement = New SipMeasurement(CurrentParticipantID, SpeechMaterial.ParentTestSpecification, SiPTestProcedure.AdaptiveTypes.Fixed, SelectedTestparadigm)
 
@@ -118,10 +118,10 @@ Public Class AdaptiveSiP_BILD
 
             SelectedSoundPropagationType = SoundPropagationTypes.SimulatedSoundField
 
-            'Dim AvailableSets = DirectionalSimulator.GetAvailableDirectionalSimulationSets(SelectedTransducer)
-            'DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(AvailableSets(1), SelectedTransducer, False)
+            'Dim AvailableSets = DirectionalSimulator.GetAvailableDirectionalSimulationSets(SelectedTransducers)
+            'DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(AvailableSets(1), SelectedTransducers, False)
 
-            Dim FoundDirSimulator As Boolean = Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(DirectionalSimulationSet, Transducer, False)
+            Dim FoundDirSimulator As Boolean = Globals.StfBase.DirectionalSimulator.TrySetSelectedDirectionalSimulationSet(DirectionalSimulationSet, Transducers, False)
             If FoundDirSimulator = False Then
                 Return New Tuple(Of Boolean, String)(False, "Unable to find the directional simulation set " & DirectionalSimulationSet)
             End If
@@ -491,8 +491,8 @@ Public Class AdaptiveSiP_BILD
         '    TestUnit.PlannedTrials(0).SetLevels(ReferenceLevel, TestUnit.PlannedTrials(0).PNR)
 
         '    'Mixing the next sound in the unit
-        '    TestUnit.PlannedTrials(0).MixSound(Transducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, CurrentSipTestMeasurement.Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
-        '    'TestUnit.PlannedTrials(0).PreMixTestTrialSoundOnNewTread(Transducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, CurrentSipTestMeasurement.Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
+        '    TestUnit.PlannedTrials(0).MixSound(Transducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, CurrentSipTestMeasurement.Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
+        '    'TestUnit.PlannedTrials(0).PreMixTestTrialSoundOnNewTread(Transducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, CurrentSipTestMeasurement.Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech)
 
         'Next
 
@@ -551,7 +551,7 @@ Public Class AdaptiveSiP_BILD
             MixStopWatch.Restart()
 
             'Creating the mix by calling CreateSoundScene of the current Mixer
-            Dim MixedInitialSound As STFN.Core.Audio.Sound = Transducer.Mixer.CreateSoundScene(ItemList, False, False, SelectedSoundPropagationType, Transducer.LimiterThreshold)
+            Dim MixedInitialSound As STFN.Core.Audio.Sound = Transducers.Mixer.CreateSoundScene(ItemList, False, False, SelectedSoundPropagationType, Transducers.LimiterThreshold)
 
             If STFN.Core.SipTest.LogToConsole = True Then Console.WriteLine("Mixed sound in " & MixStopWatch.ElapsedMilliseconds & " ms.")
 
@@ -781,11 +781,11 @@ Public Class AdaptiveSiP_BILD
             'Mixing the next sound in the unit
 
             If i = 0 Then
-                DirectCast(SubTrial, SipTrial).MixSound(Transducer, MinimumStimulusOnsetTime, MinimumStimulusOnsetTime, CurrentSipTestMeasurement.Randomizer, MinimumStimulusOnsetTime + TaskStandardTime, UseBackgroundSpeech, ,, False, True, True) ' Using only MinimumStimulusOnsetTime here
+                DirectCast(SubTrial, SipTrial).MixSound(Transducers, MinimumStimulusOnsetTime, MinimumStimulusOnsetTime, CurrentSipTestMeasurement.Randomizer, MinimumStimulusOnsetTime + TaskStandardTime, UseBackgroundSpeech, ,, False, True, True) ' Using only MinimumStimulusOnsetTime here
             ElseIf i = CurrentTestTrial.SubTrials.Count - 1 Then
-                DirectCast(SubTrial, SipTrial).MixSound(Transducer, 0, 0, CurrentSipTestMeasurement.Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech, ,, True, False, True) ' TrialSoundMaxDuration should be shorter!
+                DirectCast(SubTrial, SipTrial).MixSound(Transducers, 0, 0, CurrentSipTestMeasurement.Randomizer, TrialSoundMaxDuration, UseBackgroundSpeech, ,, True, False, True) ' TrialSoundMaxDuration should be shorter!
             Else
-                DirectCast(SubTrial, SipTrial).MixSound(Transducer, 0, 0, CurrentSipTestMeasurement.Randomizer, TaskStandardTime, UseBackgroundSpeech, ,, True, True, True)
+                DirectCast(SubTrial, SipTrial).MixSound(Transducers, 0, 0, CurrentSipTestMeasurement.Randomizer, TaskStandardTime, UseBackgroundSpeech, ,, True, True, True)
             End If
 
             'Exports sound file

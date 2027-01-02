@@ -33,7 +33,7 @@ public partial class ScreeningSuiteView : ContentView
         set { SharedSpeechTestObjects.CurrentSpeechTest = value; }
     }
 
-    AudioSystemSpecification SelectedTransducer = null;
+    AudioSystemSpecification SelectedTransducers = null;
 
     View CurrentTestOptionsView = null;
 
@@ -68,7 +68,7 @@ public partial class ScreeningSuiteView : ContentView
             }
 
             // Selecting transducer
-            var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;
+            var LocalAvailableTransducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
             if (LocalAvailableTransducers.Count == 0)
             {
                 await Messager.MsgBoxAsync("Unable to start the application since no sound transducers could be found!", Messager.MsgBoxStyle.Critical, "No transducers found");
@@ -256,7 +256,7 @@ public partial class ScreeningSuiteView : ContentView
         // Unsubscribing the event that updates the sound player settings when transducer is changed (if needed)
         if (CurrentSpeechTest != null)
         {
-            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
             // Note that if, in the future, different audio formats will exist within the same SpeechMaterial, a SpeechMaterialChanged Event will also have to be implemented.
         }
 
@@ -319,8 +319,8 @@ public partial class ScreeningSuiteView : ContentView
                 CurrentSpeechTest = new QuickSiP_StaticSpeechTest("The Swedish SiP-test (Quick-SiP)");
 
                 // Adding the event handlar that listens for transducer changes (but unsubscribing first to avoid multiple subscriptions)
-                CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
-                CurrentSpeechTest.TransducerChanged += UpdateSoundPlayerSettings;
+                CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
+                CurrentSpeechTest.TransducersChanged += UpdateSoundPlayerSettings;
 
                 var newOptionsQSipView = new OptionsViewAll(CurrentSpeechTest);
                 TestOptionsGrid.Children.Add(newOptionsQSipView);
@@ -330,7 +330,7 @@ public partial class ScreeningSuiteView : ContentView
                 CurrentSpeechTest.StartList = CurrentSpeechTest.AvailableTestListsNames[SpeechTest.Randomizer.Next(0, CurrentSpeechTest.AvailableTestListsNames.Count())];
 
                 // Response view
-                if (CurrentSpeechTest.Transducer.IsHeadphones())
+                if (CurrentSpeechTest.Transducers.IsHeadphones())
                 {
                     // Using normal mafc response view when presented in headphones
                     CurrentResponseView = new ResponseView_Mafc();
@@ -355,7 +355,7 @@ public partial class ScreeningSuiteView : ContentView
                 // Start PTA Screening
 
                 // Updating settings needed for the loaded test
-                Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                 // Instantiating a UoPta with screening settings
                 var CurrentScreeningPtaTest = new UoPta(PtaTestProtocol: UoPta.PtaTestProtocols.SAME96_Screening);
@@ -487,7 +487,7 @@ public partial class ScreeningSuiteView : ContentView
         if (CurrentSpeechTest != null)
         {
             // Unsubscribing the event that updates the sound player settings when transducer is changed
-            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
 
             // Note that if, in the future, different audio formats will exist within the same SpeechMaterial, a SpeechMaterialChanged Event will also have to be implemented.
         }
@@ -520,7 +520,7 @@ public partial class ScreeningSuiteView : ContentView
                     CurrentTestOptionsView = null;
 
                 // Updating settings needed for the loaded test
-                Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     // Instantiating a UoPta
                     UoPta CurrentPtaTest = new UoPta();
@@ -542,7 +542,7 @@ public partial class ScreeningSuiteView : ContentView
                     CurrentTestOptionsView = null;
 
                     // Updating settings needed for the loaded test
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     // Instantiating a UoPta with screening settings
                     STFN.Core.UoPta CurrentScreeningPtaTest = new UoPta(PtaTestProtocol: UoPta.PtaTestProtocols.SAME96_Screening);
@@ -567,7 +567,7 @@ public partial class ScreeningSuiteView : ContentView
                     CurrentTestOptionsView = null;
 
                     // Updating settings needed for the loaded test
-                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducer.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducer.Mixer, ReOpenStream: true, ReStartStream: true);
+                    Globals.StfBase.SoundPlayer.ChangePlayerSettings(SelectedTransducers.ParentAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1, SelectedTransducers.Mixer, ReOpenStream: true, ReStartStream: true);
 
                     var audiometerCalibView = new ScreeningAudiometerView();
                     audiometerCalibView.GotoCalibrationMode();
@@ -588,8 +588,8 @@ public partial class ScreeningSuiteView : ContentView
                     CurrentSpeechTest = new QuickSiP("Swedish SiP-test");
 
                     // Adding the event handlar that listens for transducer changes (but unsubscribing first to avoid multiple subscriptions)
-                    CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
-                    CurrentSpeechTest.TransducerChanged += UpdateSoundPlayerSettings;
+                    CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
+                    CurrentSpeechTest.TransducersChanged += UpdateSoundPlayerSettings;
 
                     TestOptionsGrid.Children.Clear();
                     var newOptionsQSipView = new OptionsViewAll(CurrentSpeechTest);
@@ -606,7 +606,7 @@ public partial class ScreeningSuiteView : ContentView
 
 
                 // Response view
-                if (CurrentSpeechTest.Transducer.IsHeadphones())
+                if (CurrentSpeechTest.Transducers.IsHeadphones())
                 {
                     // Using normal mafc response view when presented in headphones
                     CurrentResponseView = new ResponseView_Mafc();
@@ -645,19 +645,19 @@ public partial class ScreeningSuiteView : ContentView
         {
 
             // Getting the selected transducer from the current speech test
-            SelectedTransducer = CurrentSpeechTest.Transducer;
+            SelectedTransducers = CurrentSpeechTest.Transducers;
 
-            if (SelectedTransducer.CanPlay == true)
+            if (SelectedTransducers.CanPlay == true)
             {
-                var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
-                var argMixer = SelectedTransducer.Mixer;
+                var argAudioApiSettings = SelectedTransducers.ParentAudioApiSettings;
+                var argMixer = SelectedTransducers.Mixer;
                 var mediaSets = CurrentSpeechTest.AvailableMediasets;
                 if (mediaSets.Count > 0)
                 {
                     Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings,
                         mediaSets[0].WaveFileSampleRate, mediaSets[0].WaveFileBitDepth, mediaSets[0].WaveFileEncoding,
                         CurrentSpeechTest.SoundOverlapDuration, Mixer: argMixer, ReOpenStream: true, ReStartStream: true);
-                    SelectedTransducer.Mixer = argMixer;
+                    SelectedTransducers.Mixer = argMixer;
                 }
             }
             else
@@ -670,7 +670,7 @@ public partial class ScreeningSuiteView : ContentView
         {
 
             // Checking that there are any transducers
-            var LocalAvailableTransducers = Globals.StfBase.AvaliableTransducers;
+            var LocalAvailableTransducers = Globals.StfBase.AvaliableAudioSystemSpecifications;
             if (LocalAvailableTransducers.Count == 0)
             {
                 Messager.MsgBox("Unable to start the sound player since no sound transducers could be found!", Messager.MsgBoxStyle.Critical, "No transducers found");
@@ -678,15 +678,15 @@ public partial class ScreeningSuiteView : ContentView
             }
 
             // Selecting the the first transducer as default
-            SelectedTransducer = LocalAvailableTransducers[0];
-            if (SelectedTransducer.CanPlay == true)
+            SelectedTransducers = LocalAvailableTransducers[0];
+            if (SelectedTransducers.CanPlay == true)
             {
                 // (At this stage the sound player will be started, if not already done.)
-                var argAudioApiSettings = SelectedTransducer.ParentAudioApiSettings;
-                var argMixer = SelectedTransducer.Mixer;
+                var argAudioApiSettings = SelectedTransducers.ParentAudioApiSettings;
+                var argMixer = SelectedTransducers.Mixer;
                 Globals.StfBase.SoundPlayer.ChangePlayerSettings(argAudioApiSettings, 48000, 32, STFN.Core.Audio.Formats.WaveFormat.WaveFormatEncodings.IeeeFloatingPoints, 0.1d, argMixer,
                     STFN.Core.Audio.SoundPlayers.iSoundPlayer.SoundDirections.PlaybackOnly, ReOpenStream: true, ReStartStream: true);
-                SelectedTransducer.Mixer = argMixer;
+                SelectedTransducers.Mixer = argMixer;
             }
             else
             {
@@ -766,7 +766,7 @@ public partial class ScreeningSuiteView : ContentView
             }
 
             // Unsubsribes from the sound player updates from the change of transducers
-            CurrentSpeechTest.TransducerChanged -= UpdateSoundPlayerSettings;
+            CurrentSpeechTest.TransducersChanged -= UpdateSoundPlayerSettings;
 
             // Setting TestIsInitiated to true to allow starting the test, and block any re-initializations
             TestIsInitiated = true;

@@ -49,8 +49,8 @@ public sealed class BekesyAudiometerView : ContentView
     public BekesyAudiometerView(AudioSystemSpecification transducer, BekesyOptions? options = null)
     {
         this.transducer = transducer;
-        Calibration = BekesyTransducerCalibration.Create(transducer);
-        this.options = BekesyTransducerCalibration.RestrictRange(transducer, options ?? new BekesyOptions());
+        Calibration = BekesyTransducersCalibration.Create(transducer);
+        this.options = BekesyTransducersCalibration.RestrictRange(transducer, options ?? new BekesyOptions());
         this.options.Validate();
         string instructionText = this.options.Pulsed
             ? Text("Håll knappen intryckt så länge du hör de pulserande tonerna, även under de korta pauserna mellan tonerna. Släpp när du inte längre hör dem.",
@@ -96,8 +96,8 @@ public sealed class BekesyAudiometerView : ContentView
             player.FatalPlayerError += FatalPlayerError;
             ConfigurePlayer();
             // Validate BOTH ear routes before presenting any stimulus.
-            _ = BekesyTransducerCalibration.GetEarOutput(transducer, "Left", streaming.StreamingOutputChannels);
-            _ = BekesyTransducerCalibration.GetEarOutput(transducer, "Right", streaming.StreamingOutputChannels);
+            _ = BekesyTransducersCalibration.GetEarOutput(transducer, "Left", streaming.StreamingOutputChannels);
+            _ = BekesyTransducersCalibration.GetEarOutput(transducer, "Right", streaming.StreamingOutputChannels);
             AttachLifecycle();
             action.IsEnabled = true;
             status.Text = Text("Vi börjar med en kort övning.", "We will start with a short practice.");
@@ -141,7 +141,7 @@ public sealed class BekesyAudiometerView : ContentView
         player!.CloseStream();
         ConfigurePlayer();
         string ear = results.Count == 0 ? "Left" : "Right";
-        var output = BekesyTransducerCalibration.GetEarOutput(transducer, ear, streaming!.StreamingOutputChannels);
+        var output = BekesyTransducersCalibration.GetEarOutput(transducer, ear, streaming!.StreamingOutputChannels);
         source = new BekesySampleSource(options, Calibration, ear, streaming.StreamingOutputChannels,
             output.HardwareChannel, output.MixerGainDb, transducer.LimiterThreshold);
         showingPracticeReview = false;

@@ -204,7 +204,7 @@ Namespace SipTest
 
         End Sub
 
-        Public Overrides Sub MixSound(ByRef SelectedTransducer As AudioSystemSpecification,
+        Public Overrides Sub MixSound(ByRef SelectedTransducers As AudioSystemSpecification,
                              ByVal MinimumStimulusOnsetTime As Double, ByVal MaximumStimulusOnsetTime As Double,
                              ByRef SipMeasurementRandomizer As Random, ByVal TrialSoundMaxDuration As Double, ByVal UseBackgroundSpeech As Boolean,
                              Optional ByVal FixedMaskerIndices As List(Of Integer) = Nothing, Optional ByVal FixedSpeechIndex As Integer? = Nothing,
@@ -488,7 +488,7 @@ Namespace SipTest
                     Dim ExportAllItemTypes As Boolean = False
                     If ExportAllItemTypes = True Then
                         If Me.IsBmldTrial = True Then Throw New NotImplementedException("Exporting the final mix directly is not supported with BMLD trials.")
-                        Dim TempMixedTestTrialSound = SelectedTransducer.Mixer.CreateSoundScene(ItemList, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                        Dim TempMixedTestTrialSound = SelectedTransducers.Mixer.CreateSoundScene(ItemList, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
                         TrialSoundsToExport.Add(New Tuple(Of String, STFN.Core.Audio.Sound)("OriginalMix", TempMixedTestTrialSound))
                     End If
 
@@ -526,25 +526,25 @@ Namespace SipTest
                     Next
 
                     'Creating the target mix by calling CreateSoundScene of the current Mixer
-                    Dim TargetSound = SelectedTransducer.Mixer.CreateSoundScene(Target_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                    Dim TargetSound = SelectedTransducers.Mixer.CreateSoundScene(Target_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
 
                     Dim MaskerItemsSound As STFN.Core.Audio.Sound = Nothing
                     If Masker_Items.Count > 0 Then
-                        MaskerItemsSound = SelectedTransducer.Mixer.CreateSoundScene(Masker_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                        MaskerItemsSound = SelectedTransducers.Mixer.CreateSoundScene(Masker_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
                     End If
 
                     Dim BackgroundNonspeechItemsSound As STFN.Core.Audio.Sound = Nothing
                     If BackgroundNonspeech_Items.Count > 0 Then
-                        BackgroundNonspeechItemsSound = SelectedTransducer.Mixer.CreateSoundScene(BackgroundNonspeech_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                        BackgroundNonspeechItemsSound = SelectedTransducers.Mixer.CreateSoundScene(BackgroundNonspeech_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
                     End If
 
                     Dim BackgroundSpeechItemsSound As STFN.Core.Audio.Sound = Nothing
                     If BackgroundSpeech_Items.Count > 0 Then
-                        BackgroundSpeechItemsSound = SelectedTransducer.Mixer.CreateSoundScene(BackgroundSpeech_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                        BackgroundSpeechItemsSound = SelectedTransducers.Mixer.CreateSoundScene(BackgroundSpeech_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
                     End If
 
                     'Creating the non-target mix by calling CreateSoundScene of the current Mixer
-                    Dim NontargetSound = SelectedTransducer.Mixer.CreateSoundScene(Nontarget_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                    Dim NontargetSound = SelectedTransducers.Mixer.CreateSoundScene(Nontarget_Items, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
 
                     'If, BMLD trial, applying frontal left ear only room simulation,phase inverting the appropriate sounds
                     If Me.IsBmldTrial = True Then
@@ -646,7 +646,7 @@ Namespace SipTest
                 Else
 
                     'Creating the mix by calling CreateSoundScene of the current Mixer
-                    MixedTestTrialSound = SelectedTransducer.Mixer.CreateSoundScene(ItemList, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducer.LimiterThreshold)
+                    MixedTestTrialSound = SelectedTransducers.Mixer.CreateSoundScene(ItemList, UseNominalLevels, False, Me.SoundPropagationType, SelectedTransducers.LimiterThreshold)
                 End If
 
                 'Getting the applied gain for all items
@@ -676,7 +676,7 @@ Namespace SipTest
                 'Mixing non-presented trials as well
                 If PseudoTrials IsNot Nothing Then
                     For Each NonpresentedAlternativeTrial In PseudoTrials
-                        NonpresentedAlternativeTrial.MixSound(SelectedTransducer, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, FixedMaskerIndices, FixedSpeechIndex)
+                        NonpresentedAlternativeTrial.MixSound(SelectedTransducers, MinimumStimulusOnsetTime, MaximumStimulusOnsetTime, SipMeasurementRandomizer, TrialSoundMaxDuration, UseBackgroundSpeech, FixedMaskerIndices, FixedSpeechIndex)
                     Next
                 End If
 

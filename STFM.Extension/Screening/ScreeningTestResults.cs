@@ -15,7 +15,7 @@ public sealed record Ssq12Result(DateTimeOffset CompletedAt, Ssq12Answer[] Answe
 
 /// <summary>Preserves the existing QuickSiP engine's score, including its handling of timeouts.</summary>
 public sealed record QuickSipResult(DateTimeOffset CompletedAt, int Correct, int TrialCount,
-    int PlannedTrialCount, int TimedOutCount, double? ScoreFraction, string Transducer, string StartList);
+    int PlannedTrialCount, int TimedOutCount, double? ScoreFraction, string Transducers, string StartList);
 
 public enum AudiometryPointStatus { NotMeasured, Reached, NoResponse, Uncertain }
 
@@ -28,7 +28,7 @@ public sealed record AudiometryPoint(string Ear, int FrequencyHz, int? LevelDbHl
 
 /// <summary>Points retain the separate reliability retest; the last point per ear/frequency is used for plotting.</summary>
 public sealed record AudiometryResult(DateTimeOffset CompletedAt, AudiometryPoint[] Points,
-    string Transducer, string Protocol, int ScreeningLevelDbHl, int MaximumLevelDbHl)
+    string Transducers, string Protocol, int ScreeningLevelDbHl, int MaximumLevelDbHl)
 {
     /// <summary>Present only for a sweep test. ScreeningLevelDbHl is not used in that case.</summary>
     public BekesyScreeningDetails? Bekesy { get; init; }

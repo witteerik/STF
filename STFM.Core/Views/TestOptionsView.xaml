@@ -20,7 +20,7 @@
             <Button x:Name="ShowTesterInstructionsButton" Text="{Binding TesterInstructionsButtonText}" Clicked="ShowTesterInstructionsButton_Clicked" HorizontalOptions="FillAndExpand" Margin="0,2,1,2"></Button>
             <Button x:Name="ShowParticipantInstructionsButton" Text="{Binding ParticipantInstructionsButtonText}" Clicked="ShowParticipantInstructionsButton_Clicked" HorizontalOptions="FillAndExpand" Margin="1,2,0,10"></Button>
 
-            <Picker x:Name="SelectedTransducer_Picker" SelectedIndexChanged="SelectedTransducer_Picker_SelectedIndexChanged"  Title="{Binding TransducerTitle}" ItemsSource="{Binding CurrentlySupportedTransducers}" SelectedItem="{Binding Transducer}" MinimumWidthRequest="160" Margin="0,10,0,10" HorizontalOptions="FillAndExpand"/>
+            <Picker x:Name="SelectedTransducers_Picker" SelectedIndexChanged="SelectedTransducers_Picker_SelectedIndexChanged"  Title="{Binding TransducersTitle}" ItemsSource="{Binding CurrentlySupportedTransducers}" SelectedItem="{Binding Transducers}" MinimumWidthRequest="160" Margin="0,10,0,10" HorizontalOptions="FillAndExpand"/>
 
             <HorizontalStackLayout x:Name="UseRetsplCorrectionControl">
                 <Label Text="{Binding LevelsAreIn_dBHLTitle}" VerticalOptions="Center" WidthRequest="170" Margin="0,5,0,5" />

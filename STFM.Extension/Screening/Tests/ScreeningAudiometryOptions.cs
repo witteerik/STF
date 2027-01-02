@@ -13,10 +13,10 @@ public static class ScreeningAudiometryOptions
     // Békésy defaults to interrupted tones. Set false for a continuous-tone run.
     public const bool UsePulsedTones = true;
 
-    public static void ValidateSelectedTransducer(AudioSystemSpecification transducer)
+    public static void ValidateSelectedTransducers(AudioSystemSpecification transducer)
     {
         if (UseBekesy)
-            BekesyTransducerCalibration.RestrictRange(transducer,
+            BekesyTransducersCalibration.RestrictRange(transducer,
                 new BekesyOptions { Pulsed = UsePulsedTones }).Validate();
     }
 

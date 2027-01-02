@@ -30,7 +30,7 @@ public sealed class BekesyScreeningSession(AudioSystemSpecification transducer, 
         try
         {
             lease = ScreeningAudioLease.Acquire(transducer);
-            ScreeningAudioPreparation.ValidateTransducer(transducer, requireDiscretePtaCalibration: false);
+            ScreeningAudioPreparation.ValidateTransducers(transducer, requireDiscretePtaCalibration: false);
             audiometer = new BekesyAudiometerView(transducer, requestedOptions) { StopWhenUnloaded = true };
             Globals.StfBase.SoundPlayer.FatalPlayerError += FatalPlayerError;
             audiometer.Finished += Finished;

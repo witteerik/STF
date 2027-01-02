@@ -5,7 +5,7 @@ using STFN.Core;
 namespace STFM.Audio;
 
 /// <summary>Copies the selected STF transducer's calibration; never guesses an earphone model.</summary>
-public static class BekesyTransducerCalibration
+public static class BekesyTransducersCalibration
 {
     public static BekesyCalibration Create(AudioSystemSpecification transducer)
     {

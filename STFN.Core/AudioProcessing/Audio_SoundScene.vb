@@ -10,11 +10,11 @@ Namespace Audio.SoundScene
 
     Public Class DuplexMixer
 
-        Private ParentTransducerSpecification As AudioSystemSpecification
+        Private ParentTransducersSpecification As AudioSystemSpecification
 
-        Public ReadOnly Property GetParentTransducerSpecification As AudioSystemSpecification
+        Public ReadOnly Property GetParentTransducersSpecification As AudioSystemSpecification
             Get
-                Return ParentTransducerSpecification
+                Return ParentTransducersSpecification
             End Get
         End Property
 
@@ -70,42 +70,42 @@ Namespace Audio.SoundScene
         ''' <summary>
         ''' Creating a new mixer.
         ''' </summary>
-        Public Sub New(Optional ByVal ParentTransducerSpecification As AudioSystemSpecification = Nothing)
+        Public Sub New(Optional ByVal ParentTransducersSpecification As AudioSystemSpecification = Nothing)
 
             Try
 
-                'If ParentTransducerSpecification is not initialized, the first available transducer is selected
-                If ParentTransducerSpecification Is Nothing Then ParentTransducerSpecification = Globals.StfBase.AvaliableTransducers(0)
+                'If ParentTransducersSpecification is not initialized, the first available transducer is selected
+                If ParentTransducersSpecification Is Nothing Then ParentTransducersSpecification = Globals.StfBase.AvaliableAudioSystemSpecifications(0)
 
-                Me.ParentTransducerSpecification = ParentTransducerSpecification
+                Me.ParentTransducersSpecification = ParentTransducersSpecification
 
                 'Sets up the routing
                 Dim CorrespondingWaveDataChannel As Integer = 1
-                For Each c In ParentTransducerSpecification.HardwareOutputChannels
+                For Each c In ParentTransducersSpecification.HardwareOutputChannels
                     OutputRouting.Add(c, CorrespondingWaveDataChannel)
                     CorrespondingWaveDataChannel += 1
                 Next
 
                 'Sets soundsource locations
-                For i = 0 To ParentTransducerSpecification.HardwareOutputChannels.Count - 1
+                For i = 0 To ParentTransducersSpecification.HardwareOutputChannels.Count - 1
 
-                    Me.HardwareOutputChannelSpeakerLocations.Add(ParentTransducerSpecification.HardwareOutputChannels(i),
+                    Me.HardwareOutputChannelSpeakerLocations.Add(ParentTransducersSpecification.HardwareOutputChannels(i),
                                                                  New SoundSourceLocation With {
-                                                                 .HorizontalAzimuth = ParentTransducerSpecification.LoudspeakerAzimuths(i),
-                                                                 .Elevation = ParentTransducerSpecification.LoudspeakerElevations(i),
-                                                                 .Distance = ParentTransducerSpecification.LoudspeakerDistances(i)})
+                                                                 .HorizontalAzimuth = ParentTransducersSpecification.LoudspeakerAzimuths(i),
+                                                                 .Elevation = ParentTransducersSpecification.LoudspeakerElevations(i),
+                                                                 .Distance = ParentTransducersSpecification.LoudspeakerDistances(i)})
                 Next
 
                 'Sets calibration
-                For i = 0 To ParentTransducerSpecification.HardwareOutputChannels.Count - 1
-                    Me._CalibrationGain.Add(ParentTransducerSpecification.HardwareOutputChannels(i), ParentTransducerSpecification.CalibrationGain(i))
+                For i = 0 To ParentTransducersSpecification.HardwareOutputChannels.Count - 1
+                    Me._CalibrationGain.Add(ParentTransducersSpecification.HardwareOutputChannels(i), ParentTransducersSpecification.CalibrationGain(i))
                 Next
 
                 'Sets linear input as default
                 SetLinearInput()
 
                 'Stores the HostVolumeOutputLevel
-                Me.HostVolumeOutputLevel = ParentTransducerSpecification.HostVolumeOutputLevel
+                Me.HostVolumeOutputLevel = ParentTransducersSpecification.HostVolumeOutputLevel
 
             Catch ex As Exception
                 MsgBox("An error occurred! The following error message may be relevant: " & vbCrLf & ex.Message & vbCrLf & vbCrLf & "If the above error message is not relevant, make sure you have the correct (and equal) number of values for a) HardwareOutputChannels, b) LoudspeakerAzimuths, c) LoudspeakerElevations, d) LoudspeakerDistances and e) CalibrationGain in the AudioSystemSpecification.txt file!", MsgBoxStyle.Critical, "Error: " & ex.ToString)
@@ -126,27 +126,27 @@ Namespace Audio.SoundScene
         Public Sub DirectMonoToAllChannels()
             OutputRouting.Clear()
 
-            For c = 1 To ParentTransducerSpecification.NumberOfApiOutputChannels()
+            For c = 1 To ParentTransducersSpecification.NumberOfApiOutputChannels()
                 OutputRouting.Add(c, 1)
             Next
 
             InputRouting.Clear()
 
-            For c = 1 To ParentTransducerSpecification.NumberOfApiInputChannels()
+            For c = 1 To ParentTransducersSpecification.NumberOfApiInputChannels()
                 InputRouting.Add(c, 1)
             Next
         End Sub
 
         Public Sub SetLinearOutput()
             OutputRouting.Clear()
-            For c = 1 To ParentTransducerSpecification.NumberOfApiOutputChannels()
+            For c = 1 To ParentTransducersSpecification.NumberOfApiOutputChannels()
                 OutputRouting.Add(c, c)
             Next
         End Sub
 
         Public Sub SetLinearInput()
             InputRouting.Clear()
-            For c = 1 To ParentTransducerSpecification.NumberOfApiInputChannels()
+            For c = 1 To ParentTransducersSpecification.NumberOfApiInputChannels()
                 InputRouting.Add(c, c)
             Next
         End Sub
@@ -311,7 +311,7 @@ Namespace Audio.SoundScene
 
                     'Adjusting TargetLevel (by RETSPL) when TargetLevel is specified in dB HL 
                     If UseRetSPLCorrection = True Then
-                        TargetLevel_SPL += ParentTransducerSpecification.RETSPL_Speech
+                        TargetLevel_SPL += ParentTransducersSpecification.RETSPL_Speech
                     End If
 
                     'Calculating needed gain
@@ -386,7 +386,7 @@ Namespace Audio.SoundScene
 
                         'TODO, perhaps SoundPropagationTypes.Headphones should be treated separately from sound field speakers?
 
-                        'Getting the length of the complete mix (This must be done separately depending on the value of TransducerType, as FIR filterring changes the lengths of the sounds!)
+                        'Getting the length of the complete mix (This must be done separately depending on the value of TransducersType, as FIR filterring changes the lengths of the sounds!)
                         OutputSound = GetEmptyOutputSound(SoundSceneItemList, WaveFormat)
 
                         'Adds the item sound into the single channel that is closest to the SourceLocation specified in the item
@@ -417,7 +417,7 @@ Namespace Audio.SoundScene
                         'Simulating the speaker locations into stereo headphones
                         SimulateSoundSourceLocation(Globals.StfBase.DirectionalSimulator.SelectedDirectionalSimulationSetName, SoundSceneItemList, ThrowOnError)
 
-                        'Getting the length of the complete mix (This must be done separately depending on the value of TransducerType, as FIR filterring changes the lengths of the sounds!)
+                        'Getting the length of the complete mix (This must be done separately depending on the value of TransducersType, as FIR filterring changes the lengths of the sounds!)
                         OutputSound = GetEmptyOutputSound(SoundSceneItemList, WaveFormat)
 
                         Dim ExportSoundIndex As Integer = 1
@@ -437,7 +437,7 @@ Namespace Audio.SoundScene
                         Next
 
                     Case Else
-                        Throw New NotImplementedException("Unknown TransducerType")
+                        Throw New NotImplementedException("Unknown TransducersType")
                 End Select
 
 
@@ -488,7 +488,7 @@ Namespace Audio.SoundScene
 
         Private Function GetEmptyOutputSound(ByRef SoundSceneItemList As List(Of SoundSceneItem), ByRef WaveFormat As Audio.Formats.WaveFormat) As Sound
 
-            'Getting the length of the complete mix (This must be done separately depending on the value of TransducerType, as FIR filterring changes the lengths of the sounds!)
+            'Getting the length of the complete mix (This must be done separately depending on the value of TransducersType, as FIR filterring changes the lengths of the sounds!)
             Dim MixLength As Integer = 0
             For Each Item In SoundSceneItemList
                 Dim CurrentNeededLength As Integer = Item.InsertSample + Item.Sound.WaveData.SampleData(1).Length

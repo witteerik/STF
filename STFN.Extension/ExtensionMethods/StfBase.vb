@@ -148,7 +148,7 @@ Public Class SftBaseExtension
                     '    'No need to do anything?
                     '    Continue For
                     'End If
-                    If Line.StartsWith("<New transducer>") Then Exit For
+                    If Line.StartsWith("<New transducer setup>") Then Exit For
 
                     If Global.STFN.Core.Globals.StfBase.CurrentMediaPlayerType = Global.STFN.Core.AudioSystemSpecification.MediaPlayerTypes.PaBased Then
                         If Line.StartsWith("ApiName") Then ApiName = InputFileSupport.GetInputFileValue(Line, True)
@@ -277,12 +277,12 @@ Public Class SftBaseExtension
 
 
                 'Reads the remains of the file
-                _AvaliableTransducers = New List(Of AudioSystemSpecification)
+                _AvaliableAudioSystemSpecifications = New List(Of AudioSystemSpecification)
 
                 'Backs up one line
                 LinesRead = Math.Max(0, LinesRead - 1)
 
-                Dim CurrentTransducer As AudioSystemSpecification = Nothing
+                Dim CurrentTransducers As AudioSystemSpecification = Nothing
                 For i = LinesRead To MediaPlayerInputLines.Length - 1
                     Dim Line As String = MediaPlayerInputLines(i).Trim
 
@@ -290,64 +290,64 @@ Public Class SftBaseExtension
                     If Line = "" Then Continue For
                     If Line.StartsWith("//") Then Continue For
 
-                    If Line.StartsWith("<New transducer>") Then
-                        If CurrentTransducer Is Nothing Then
+                    If Line.StartsWith("<New transducer setup>") Then
+                        If CurrentTransducers Is Nothing Then
                             'Creates the first transducer
-                            CurrentTransducer = New AudioSystemSpecification(CurrentMediaPlayerType, AudioSettings)
+                            CurrentTransducers = New AudioSystemSpecification(CurrentMediaPlayerType, AudioSettings)
                         Else
                             'Stores the transducer
-                            _AvaliableTransducers.Add(CurrentTransducer)
+                            _AvaliableAudioSystemSpecifications.Add(CurrentTransducers)
                             'Creates a new one
-                            CurrentTransducer = New AudioSystemSpecification(CurrentMediaPlayerType, AudioSettings)
+                            CurrentTransducers = New AudioSystemSpecification(CurrentMediaPlayerType, AudioSettings)
                         End If
                     End If
 
-                    If Line.StartsWith("Name") Then CurrentTransducer.Name = InputFileSupport.GetInputFileValue(Line, True)
-                    If Line.StartsWith("LoudspeakerAzimuths") Then CurrentTransducer.LoudspeakerAzimuths = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("LoudspeakerElevations") Then CurrentTransducer.LoudspeakerElevations = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("LoudspeakerDistances") Then CurrentTransducer.LoudspeakerDistances = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("HardwareOutputChannels") Then CurrentTransducer.HardwareOutputChannels = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("CalibrationGain") Then CurrentTransducer.CalibrationGain = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("HostVolumeOutputLevel") Then CurrentTransducer.HostVolumeOutputLevel = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("PtaCalibrationGainFrequencies") Then CurrentTransducer.PtaCalibrationGainFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("PtaCalibrationGainValues") Then CurrentTransducer.PtaCalibrationGainValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("PtaRetSplFrequencies") Then CurrentTransducer.PtaRetSplFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("PtaRetSplValues") Then CurrentTransducer.PtaRetSplValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("PtaRetSplReference") Then CurrentTransducer.PtaRetSplReference = InputFileSupport.GetInputFileValue(Line, True)
-                    If Line.StartsWith("RETSPL_Speech") Then CurrentTransducer.RETSPL_Speech = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
-                    If Line.StartsWith("LimiterThreshold") Then CurrentTransducer.LimiterThreshold = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("Name") Then CurrentTransducers.Name = InputFileSupport.GetInputFileValue(Line, True)
+                    If Line.StartsWith("LoudspeakerAzimuths") Then CurrentTransducers.LoudspeakerAzimuths = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("LoudspeakerElevations") Then CurrentTransducers.LoudspeakerElevations = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("LoudspeakerDistances") Then CurrentTransducers.LoudspeakerDistances = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("HardwareOutputChannels") Then CurrentTransducers.HardwareOutputChannels = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("CalibrationGain") Then CurrentTransducers.CalibrationGain = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("HostVolumeOutputLevel") Then CurrentTransducers.HostVolumeOutputLevel = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaCalibrationGainFrequencies") Then CurrentTransducers.PtaCalibrationGainFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaCalibrationGainValues") Then CurrentTransducers.PtaCalibrationGainValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaRetSplFrequencies") Then CurrentTransducers.PtaRetSplFrequencies = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaRetSplValues") Then CurrentTransducers.PtaRetSplValues = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("PtaRetSplReference") Then CurrentTransducers.PtaRetSplReference = InputFileSupport.GetInputFileValue(Line, True)
+                    If Line.StartsWith("RETSPL_Speech") Then CurrentTransducers.RETSPL_Speech = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
+                    If Line.StartsWith("LimiterThreshold") Then CurrentTransducers.LimiterThreshold = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
 
                 Next
 
                 'Stores the last transducer
-                If CurrentTransducer IsNot Nothing Then _AvaliableTransducers.Add(CurrentTransducer)
+                If CurrentTransducers IsNot Nothing Then _AvaliableAudioSystemSpecifications.Add(CurrentTransducers)
 
                 'Adding a default transducer if none were sucessfully read
-                If _AvaliableTransducers.Count = 0 Then _AvaliableTransducers.Add(New AudioSystemSpecification(CurrentMediaPlayerType, AudioSettings))
+                If _AvaliableAudioSystemSpecifications.Count = 0 Then _AvaliableAudioSystemSpecifications.Add(New AudioSystemSpecification(CurrentMediaPlayerType, AudioSettings))
 
-                For Each Transducer In _AvaliableTransducers
-                    Transducer.SetupMixer()
+                For Each Transducers In _AvaliableAudioSystemSpecifications
+                    Transducers.SetupMixer()
                 Next
 
                 'Checking calibration gain values and issues warnings if calibration gain is above 30 dB
-                For Each Transducer In _AvaliableTransducers
-                    For i = 0 To Transducer.CalibrationGain.Count - 1
-                        If Transducer.CalibrationGain(i) > 30 Then
-                            MsgBox("Calibration gain number " & i & " for the audio transducer '" & Transducer.Name & "' exceeds 30 dB. " & vbCrLf & vbCrLf &
+                For Each Transducers In _AvaliableAudioSystemSpecifications
+                    For i = 0 To Transducers.CalibrationGain.Count - 1
+                        If Transducers.CalibrationGain(i) > 30 Then
+                            MsgBox("Calibration gain number " & i & " for the audio transducer '" & Transducers.Name & "' exceeds 30 dB. " & vbCrLf & vbCrLf &
                                    "Make sure that this is really correct before you continue and be cautios not to inflict personal injuries or damage your equipment if you continue! " & vbCrLf & vbCrLf &
                                    "This calibration value is set in the audio system specifications file: " & AudioSystemSpecificationFilePath, MsgBoxStyle.Exclamation, "Warning - High calibration gain value!")
                         End If
                     Next
 
-                    If Transducer.PtaCalibrationGainFrequencies IsNot Nothing And Transducer.PtaCalibrationGainValues IsNot Nothing Then
-                        If Transducer.PtaCalibrationGainFrequencies.Count = Transducer.PtaCalibrationGainValues.Count Then
-                            Transducer.PtaCalibrationGain = New SortedList(Of Integer, Double)
-                            For i = 0 To Transducer.PtaCalibrationGainFrequencies.Count - 1
-                                Transducer.PtaCalibrationGain.Add(Transducer.PtaCalibrationGainFrequencies(i), Transducer.PtaCalibrationGainValues(i))
+                    If Transducers.PtaCalibrationGainFrequencies IsNot Nothing And Transducers.PtaCalibrationGainValues IsNot Nothing Then
+                        If Transducers.PtaCalibrationGainFrequencies.Count = Transducers.PtaCalibrationGainValues.Count Then
+                            Transducers.PtaCalibrationGain = New SortedList(Of Integer, Double)
+                            For i = 0 To Transducers.PtaCalibrationGainFrequencies.Count - 1
+                                Transducers.PtaCalibrationGain.Add(Transducers.PtaCalibrationGainFrequencies(i), Transducers.PtaCalibrationGainValues(i))
                             Next
                         Else
 
-                            MsgBox("The number of specified PTA calibration gain values and frequencies do not match for the audio transducer '" & Transducer.Name & "'" & vbCrLf & vbCrLf &
+                            MsgBox("The number of specified PTA calibration gain values and frequencies do not match for the audio transducer '" & Transducers.Name & "'" & vbCrLf & vbCrLf &
                                    "Press OK to closing the application! (These calibration values are set in the audio system specifications file: " & AudioSystemSpecificationFilePath, MsgBoxStyle.Exclamation, "Warning - error in PTA calibration values!")
                             Messager.RequestCloseApp()
                         End If
@@ -498,12 +498,12 @@ Public Class SftBaseExtension
     '    End If
 
     '    'Reads the remains of the file
-    '    _AvaliableTransducers = New List(Of AudioSystemSpecification)
+    '    _AvaliableAudioSystemSpecifications = New List(Of AudioSystemSpecification)
 
     '    'Backs up one line
     '    LinesRead = Math.Max(0, LinesRead - 1)
 
-    '    Dim CurrentTransducer As AudioSystemSpecification = Nothing
+    '    Dim CurrentTransducers As AudioSystemSpecification = Nothing
     '    For i = LinesRead To InputLines.Length - 1
     '        Dim Line As String = InputLines(i).Trim
 
@@ -512,45 +512,45 @@ Public Class SftBaseExtension
     '        If Line.StartsWith("//") Then Continue For
 
     '        If Line = "<New transducer>" Then
-    '            If CurrentTransducer Is Nothing Then
+    '            If CurrentTransducers Is Nothing Then
     '                'Creates the first transducer
-    '                CurrentTransducer = New AudioSystemSpecification(CurrentMediaPlayerType, AudioApiSettings)
+    '                CurrentTransducers = New AudioSystemSpecification(CurrentMediaPlayerType, AudioApiSettings)
     '            Else
     '                'Stores the transducer
-    '                _AvaliableTransducers.Add(CurrentTransducer)
+    '                _AvaliableAudioSystemSpecifications.Add(CurrentTransducers)
     '                'Creates a new one
-    '                CurrentTransducer = New AudioSystemSpecification(CurrentMediaPlayerType, AudioApiSettings)
+    '                CurrentTransducers = New AudioSystemSpecification(CurrentMediaPlayerType, AudioApiSettings)
     '            End If
     '        End If
 
-    '        If Line.StartsWith("Name") Then CurrentTransducer.Name = InputFileSupport.GetInputFileValue(Line, True)
-    '        If Line.StartsWith("LoudspeakerAzimuths") Then CurrentTransducer.LoudspeakerAzimuths = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-    '        If Line.StartsWith("LoudspeakerElevations") Then CurrentTransducer.LoudspeakerElevations = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-    '        If Line.StartsWith("LoudspeakerDistances") Then CurrentTransducer.LoudspeakerDistances = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-    '        If Line.StartsWith("HardwareOutputChannels") Then CurrentTransducer.HardwareOutputChannels = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
-    '        If Line.StartsWith("CalibrationGain") Then CurrentTransducer.CalibrationGain = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
-    '        If Line.StartsWith("LimiterThreshold") Then CurrentTransducer.LimiterThreshold = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
+    '        If Line.StartsWith("Name") Then CurrentTransducers.Name = InputFileSupport.GetInputFileValue(Line, True)
+    '        If Line.StartsWith("LoudspeakerAzimuths") Then CurrentTransducers.LoudspeakerAzimuths = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+    '        If Line.StartsWith("LoudspeakerElevations") Then CurrentTransducers.LoudspeakerElevations = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+    '        If Line.StartsWith("LoudspeakerDistances") Then CurrentTransducers.LoudspeakerDistances = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+    '        If Line.StartsWith("HardwareOutputChannels") Then CurrentTransducers.HardwareOutputChannels = InputFileSupport.InputFileListOfIntegerParsing(Line, True, AudioSystemSpecificationFilePath)
+    '        If Line.StartsWith("CalibrationGain") Then CurrentTransducers.CalibrationGain = InputFileSupport.InputFileListOfDoubleParsing(Line, True, AudioSystemSpecificationFilePath)
+    '        If Line.StartsWith("LimiterThreshold") Then CurrentTransducers.LimiterThreshold = InputFileSupport.InputFileDoubleValueParsing(Line, True, AudioSystemSpecificationFilePath)
 
     '    Next
 
     '    'Stores the last transducer
-    '    If CurrentTransducer IsNot Nothing Then _AvaliableTransducers.Add(CurrentTransducer)
+    '    If CurrentTransducers IsNot Nothing Then _AvaliableAudioSystemSpecifications.Add(CurrentTransducers)
 
     '    'Adding a default transducer if none were sucessfully read
-    '    If _AvaliableTransducers.Count = 0 Then _AvaliableTransducers.Add(New AudioSystemSpecification(CurrentMediaPlayerType, AudioApiSettings))
+    '    If _AvaliableAudioSystemSpecifications.Count = 0 Then _AvaliableAudioSystemSpecifications.Add(New AudioSystemSpecification(CurrentMediaPlayerType, AudioApiSettings))
 
     '    If StfBase.CurrentMediaPlayerType <> AudioSystemSpecification.MediaPlayerTypes.AudioTrackBased Then
     '        'This has to be made later in STFM for the AudioTrackBased player
-    '        For Each Transducer In _AvaliableTransducers
-    '            Transducer.SetupMixer()
+    '        For Each Transducers In _AvaliableAudioSystemSpecifications
+    '            Transducers.SetupMixer()
     '        Next
     '    End If
 
     '    'Checking calibration gain values and issues warnings if calibration gain is above 30 dB
-    '    For Each Transducer In _AvaliableTransducers
-    '        For i = 0 To Transducer.CalibrationGain.Count - 1
-    '            If Transducer.CalibrationGain(i) > 30 Then
-    '                MsgBox("Calibration gain number " & i & " for the audio transducer '" & Transducer.Name & "' exceeds 30 dB. " & vbCrLf & vbCrLf &
+    '    For Each Transducers In _AvaliableAudioSystemSpecifications
+    '        For i = 0 To Transducers.CalibrationGain.Count - 1
+    '            If Transducers.CalibrationGain(i) > 30 Then
+    '                MsgBox("Calibration gain number " & i & " for the audio transducer '" & Transducers.Name & "' exceeds 30 dB. " & vbCrLf & vbCrLf &
     '                       "Make sure that this is really correct before you continue and be cautios not to inflict personal injuries or damage your equipment if you continue! " & vbCrLf & vbCrLf &
     '                       "This calibration value is set in the audio system specifications file: " & AudioSystemSpecificationFilePath, MsgBoxStyle.Exclamation, "Warning - High calibration gain value!")
     '            End If

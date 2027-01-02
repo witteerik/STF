@@ -43,10 +43,10 @@ public partial class OptionsViewAll : ContentView
 
         // The player reads the model immediately after constructing this view.
         // Set the same first playable transducer the picker previously selected.
-        var initialTransducer = currentSpeechTest.Transducer ?? currentSpeechTest.CurrentlySupportedTransducers.FirstOrDefault()
+        var initialTransducers = currentSpeechTest.Transducers ?? currentSpeechTest.CurrentlySupportedTransducers.FirstOrDefault()
             ?? throw new InvalidOperationException("No configured transducer can play on the connected audio device.");
 
-        currentSpeechTest.Transducer = initialTransducer;
+        currentSpeechTest.Transducers = initialTransducers;
         SpeechTestView.TraceSelection("Binding options");
         InitializeComponent();
         BindingContext = currentSpeechTest;
@@ -142,8 +142,8 @@ public partial class OptionsViewAll : ContentView
         if (AvailableFixedResponseAlternativeCounts_Picker.Items.Count > 2) { AvailableFixedResponseAlternativeCounts_Picker.SelectedIndex = 2; }
         if (AvailableFixedResponseAlternativeCounts_Picker.Items.Count < 2) { AvailableFixedResponseAlternativeCounts_Picker.IsVisible = false; }
 
-        SelectedTransducer_Picker.SelectedItem = initialTransducer;
-        if (SelectedTransducer_Picker.Items.Count < 2) { SelectedTransducer_Picker.IsVisible = false; }
+        SelectedTransducers_Picker.SelectedItem = initialTransducers;
+        if (SelectedTransducers_Picker.Items.Count < 2) { SelectedTransducers_Picker.IsVisible = false; }
 
         // Bindings can fire before the IR and transducer pickers have their items.
         // Apply the initial state once, after both pickers are populated.
@@ -165,7 +165,7 @@ public partial class OptionsViewAll : ContentView
     private void SetSoundFieldSimulationVisibility()
     {
 
-        if (Globals.StfBase.AllowDirectionalSimulation == true & CurrentTransducerIsHeadPhones() == true & CurrentSpeechTest.ShowGuiChoice_SoundFieldSimulation == true)
+        if (Globals.StfBase.AllowDirectionalSimulation == true & CurrentTransducersIsHeadPhones() == true & CurrentSpeechTest.ShowGuiChoice_SoundFieldSimulation == true)
         {
             UseSimulatedSoundFieldControl.IsVisible = true;
         }
@@ -213,7 +213,7 @@ public partial class OptionsViewAll : ContentView
 
     }
 
-    private void SelectedTransducer_Picker_SelectedIndexChanged(object sender, EventArgs e)
+    private void SelectedTransducers_Picker_SelectedIndexChanged(object sender, EventArgs e)
     {
         UpdateSoundSourceLocations();
     }
@@ -283,14 +283,14 @@ public partial class OptionsViewAll : ContentView
 
         if (CurrentSpeechTest != null)
         {
-            if (CurrentSpeechTest.Transducer != null)
+            if (CurrentSpeechTest.Transducers != null)
             {
                 if (CurrentSpeechTest.SimulatedSoundField == false)
                 {
-                    SpeechSoundSourceView.SoundSources = CurrentSpeechTest.Transducer.GetVisualSoundSourceLocations();
-                    MaskerSoundSourceView.SoundSources = CurrentSpeechTest.Transducer.GetVisualSoundSourceLocations();
-                    BackgroundNonSpeechSoundSourceView.SoundSources = CurrentSpeechTest.Transducer.GetVisualSoundSourceLocations();
-                    BackgroundSpeechSoundSourceView.SoundSources = CurrentSpeechTest.Transducer.GetVisualSoundSourceLocations();
+                    SpeechSoundSourceView.SoundSources = CurrentSpeechTest.Transducers.GetVisualSoundSourceLocations();
+                    MaskerSoundSourceView.SoundSources = CurrentSpeechTest.Transducers.GetVisualSoundSourceLocations();
+                    BackgroundNonSpeechSoundSourceView.SoundSources = CurrentSpeechTest.Transducers.GetVisualSoundSourceLocations();
+                    BackgroundSpeechSoundSourceView.SoundSources = CurrentSpeechTest.Transducers.GetVisualSoundSourceLocations();
                 }
                 else
                 {
@@ -305,7 +305,7 @@ public partial class OptionsViewAll : ContentView
                 }
 
 
-                if (CurrentSpeechTest.Transducer.IsHeadphones())
+                if (CurrentSpeechTest.Transducers.IsHeadphones())
                 {
 
                     if (CurrentSpeechTest.SimulatedSoundField == false)
@@ -401,13 +401,13 @@ public partial class OptionsViewAll : ContentView
     }
 
 
-    private bool CurrentTransducerIsHeadPhones()
+    private bool CurrentTransducersIsHeadPhones()
     {
         if (CurrentSpeechTest != null)
         {
-            if (CurrentSpeechTest.Transducer != null)
+            if (CurrentSpeechTest.Transducers != null)
             {
-                return CurrentSpeechTest.Transducer.IsHeadphones();
+                return CurrentSpeechTest.Transducers.IsHeadphones();
             }
         }
 

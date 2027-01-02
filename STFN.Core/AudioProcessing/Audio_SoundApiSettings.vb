@@ -257,7 +257,7 @@ Namespace Audio
             For Each sourceLine In lines
                 Dim line = If(sourceLine, "").Split(New String() {"//"}, StringSplitOptions.None)(0).Trim()
                 If line = "" Then Continue For
-                If line.StartsWith("<New transducer>", StringComparison.Ordinal) Then Exit For
+                If line.StartsWith("<New transducer setup>", StringComparison.Ordinal) Then Exit For
                 Dim separator = line.IndexOf("="c)
                 If separator <= 0 Then Throw New FormatException("Invalid AndroidUsb setting in " & sourceDescription & ": " & line)
                 Dim key = line.Substring(0, separator).Trim()

@@ -86,7 +86,7 @@ Public Class DirectionalSimulation
     End Function
 
 
-    Public Function GetAvailableDirectionalSimulationSets(ByRef SelectedTransducer As AudioSystemSpecification, ByVal SampleRate As Integer) As List(Of String)
+    Public Function GetAvailableDirectionalSimulationSets(ByRef SelectedTransducers As AudioSystemSpecification, ByVal SampleRate As Integer) As List(Of String)
 
         Dim OutputList As New List(Of String)
 
@@ -94,7 +94,7 @@ Public Class DirectionalSimulation
 
             'Requires -90 and 90 (i.e. left and right) loudspeakers
             'TODO, other requirements?? such as elevation of 0, distance 0 etc?
-            If SelectedTransducer.LoudspeakerAzimuths.Contains(-90) And SelectedTransducer.LoudspeakerAzimuths.Contains(90) Then
+            If SelectedTransducers.LoudspeakerAzimuths.Contains(-90) And SelectedTransducers.LoudspeakerAzimuths.Contains(90) Then
                 Return Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSetNames(SampleRate)
             End If
 
@@ -104,7 +104,7 @@ Public Class DirectionalSimulation
 
     End Function
 
-    Public Function GetAvailableDirectionalSimulationSets(ByRef SelectedTransducer As AudioSystemSpecification) As List(Of String)
+    Public Function GetAvailableDirectionalSimulationSets(ByRef SelectedTransducers As AudioSystemSpecification) As List(Of String)
 
         Dim OutputList As New List(Of String)
 
@@ -112,7 +112,7 @@ Public Class DirectionalSimulation
 
             'Requires -90 and 90 (i.e. left and right) loudspeakers
             'TODO, other requirements?? such as elevation of 0, distance 0 etc?
-            If SelectedTransducer.LoudspeakerAzimuths.Contains(-90) And SelectedTransducer.LoudspeakerAzimuths.Contains(90) Then
+            If SelectedTransducers.LoudspeakerAzimuths.Contains(-90) And SelectedTransducers.LoudspeakerAzimuths.Contains(90) Then
                 Return Globals.StfBase.DirectionalSimulator.GetAvailableDirectionalSimulationSetNames()
             End If
         End If
@@ -122,15 +122,15 @@ Public Class DirectionalSimulation
     End Function
 
     ''' <summary>
-    ''' Attempts to set the SelectedDirectionalSimulationSet to DirectionalSimulationSetName based  on the SelectedTransducer and SampleRate. Returns True if success, and False if not possible.
+    ''' Attempts to set the SelectedDirectionalSimulationSet to DirectionalSimulationSetName based  on the SelectedTransducers and SampleRate. Returns True if success, and False if not possible.
     ''' </summary>
     ''' <param name="DirectionalSimulationSetName"></param>
     ''' <param name="SampleRate"></param>
     ''' <param name="UsePrecalculatedBinauralDelays">If the DirectionalSimulationSetName exist, UsePrecalculatedBinauralDelays is set to True and Binaural Delays have not been precalculated, missing Binaural Delays will be precalculated.</param>
     ''' <returns></returns>
-    Public Function TrySetSelectedDirectionalSimulationSet(ByVal DirectionalSimulationSetName As String, ByRef SelectedTransducer As AudioSystemSpecification, ByVal SampleRate As Integer, ByVal UsePrecalculatedBinauralDelays As Boolean) As Boolean
+    Public Function TrySetSelectedDirectionalSimulationSet(ByVal DirectionalSimulationSetName As String, ByRef SelectedTransducers As AudioSystemSpecification, ByVal SampleRate As Integer, ByVal UsePrecalculatedBinauralDelays As Boolean) As Boolean
 
-        Dim AvailableSets = GetAvailableDirectionalSimulationSets(SelectedTransducer, SampleRate)
+        Dim AvailableSets = GetAvailableDirectionalSimulationSets(SelectedTransducers, SampleRate)
         If AvailableSets.Contains(DirectionalSimulationSetName) Then
             Dim selected = BinauralImpulseReponseSets(DirectionalSimulationSetName)
             selected.PrepareKernels(UsePrecalculatedBinauralDelays)
@@ -141,14 +141,14 @@ Public Class DirectionalSimulation
     End Function
 
     ''' <summary>
-    ''' Attempts to set the SelectedDirectionalSimulationSet to DirectionalSimulationSetName based  on the SelectedTransducer. Returns True if success, and False if not possible.
+    ''' Attempts to set the SelectedDirectionalSimulationSet to DirectionalSimulationSetName based  on the SelectedTransducers. Returns True if success, and False if not possible.
     ''' </summary>
     ''' <param name="DirectionalSimulationSetName"></param>
     ''' <param name="UsePrecalculatedBinauralDelays">If the DirectionalSimulationSetName exist, UsePrecalculatedBinauralDelays is set to True and Binaural Delays have not been precalculated, missing Binaural Delays will be precalculated.</param>
     ''' <returns></returns>
-    Public Function TrySetSelectedDirectionalSimulationSet(ByVal DirectionalSimulationSetName As String, ByRef SelectedTransducer As AudioSystemSpecification, ByVal UsePrecalculatedBinauralDelays As Boolean) As Boolean
+    Public Function TrySetSelectedDirectionalSimulationSet(ByVal DirectionalSimulationSetName As String, ByRef SelectedTransducers As AudioSystemSpecification, ByVal UsePrecalculatedBinauralDelays As Boolean) As Boolean
 
-        Dim AvailableSets = GetAvailableDirectionalSimulationSets(SelectedTransducer)
+        Dim AvailableSets = GetAvailableDirectionalSimulationSets(SelectedTransducers)
         If AvailableSets.Contains(DirectionalSimulationSetName) Then
             Dim selected = BinauralImpulseReponseSets(DirectionalSimulationSetName)
             selected.PrepareKernels(UsePrecalculatedBinauralDelays)
